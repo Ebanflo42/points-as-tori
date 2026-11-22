@@ -574,16 +574,16 @@ if __name__ == '__main__':
         os.makedirs(experiment_dir)
 
     seed = config_dict['seed']
+    lambda_coefficient = config_dict['lambda_coefficient']
+    uncertainty_coefficient = config_dict['uncertainty_coefficient']
+
+    np.save(os.path.join(experiment_dir, "seed.npy"), seed)
+    np.save(os.path.join(experiment_dir, "lambda_coefficient.npy"), lambda_coefficient)
+    np.save(os.path.join(experiment_dir, "uncertainty_coefficient.npy"), uncertainty_coefficient)
 
     model_config = ModelConfig(
         **config_dict['model_config']
     )
-
-    with open(os.path.join(experiment_dir, 'model_config.yaml'), 'w') as f:
-        yaml.dump(config_dict['model_config'], f)
-
-    lambda_coefficient = config_dict['lambda_coefficient']
-    uncertainty_coefficient = config_dict['uncertainty_coefficient']
 
     t0 = time.time()
 
@@ -667,6 +667,7 @@ if __name__ == '__main__':
         ABC17_filenames = glob.glob(os.path.join(dataset_dir, 'ABC17_train_mode0_*.npz'))
         ABC2_filenames = glob.glob(os.path.join(dataset_dir, 'ABC2_train_mode0_*.npz'))
         phase2_data_filenames = blob_filenames + ABC17_filenames + ABC2_filenames + ["datasets/tori_meshes.npz"]
+        assert "datasets/nice/ABC2_train_mode0_2.npz" in phase2_data_filenames
         phase2_config = TrainingConfig(
             **config_dict['phase2_config']
         )
