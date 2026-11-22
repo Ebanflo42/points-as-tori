@@ -40,6 +40,7 @@ def load_tooth() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 def load_bunny() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     pointcloud = PointCloud3D.read_PLY("data/holey-bunny.ply")
+    print(f"POINTS: {len(pointcloud.points)}")
     neighbors = get_neighbors(pointcloud.points, 64)
     return pointcloud.points, pointcloud.normals, neighbors
 

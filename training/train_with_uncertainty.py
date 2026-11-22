@@ -136,11 +136,11 @@ def FundamentalFormPredictorTrainer(
     warmup_steps = training_config.warmup_steps
 
     schedule = optax.warmup_cosine_decay_schedule(
-        init_value=1e-4*learning_rate,
+        init_value=0,
         peak_value=learning_rate,
         warmup_steps=warmup_steps,
         decay_steps=total_steps,
-        end_value=1e-4*learning_rate,
+        end_value=0,
     )
 
     optimizer = nnx.Optimizer(
@@ -567,9 +567,6 @@ if __name__ == '__main__':
     experiment_name = config_dict['experiment_name']
     experiment_dir = os.path.join('models', experiment_name)
 
-    with open(os.path.join(experiment_dir, 'config.yaml'), 'w') as f:
-        yaml.dump(config_dict, f)
-
     if os.path.exists(experiment_dir):
         print(f"WARNING: EXPERIMENT DIRECTORY {experiment_dir} ALREADY EXISTS!!! "
               "ASSUMING THIS IS INTENTIONAL AND CONTINUING!!!")
@@ -581,6 +578,9 @@ if __name__ == '__main__':
     model_config = ModelConfig(
         **config_dict['model_config']
     )
+
+    with open(os.path.join(experiment_dir, 'model_config.yaml'), 'w') as f:
+        yaml.dump(config_dict['model_config'], f)
 
     lambda_coefficient = config_dict['lambda_coefficient']
     uncertainty_coefficient = config_dict['uncertainty_coefficient']
@@ -594,6 +594,10 @@ if __name__ == '__main__':
         pretraining_config = TrainingConfig(
             **config_dict['pretraining_config']
         )
+
+        with open(os.path.join(experiment_dir, 'pretraining_config.yaml'), 'w') as f:
+            yaml.dump(config_dict['pretraining_config'], f)
+
         print(f"Pretraining config: {pretraining_config}")
         train_fundamental_form_predictor(
             pretraining_model_dir,
@@ -613,6 +617,10 @@ if __name__ == '__main__':
         phase0_config = TrainingConfig(
             **config_dict['phase0_config']
         )
+
+        with open(os.path.join(experiment_dir, 'phase0_config.yaml'), 'w') as f:
+            yaml.dump(config_dict['phase0_config'], f)
+
         print(f"Phase 0 config: {phase0_config}")
         train_fundamental_form_predictor(
             phase0_model_dir,
@@ -636,6 +644,10 @@ if __name__ == '__main__':
         phase1_config = TrainingConfig(
             **config_dict['phase1_config']
         )
+
+        with open(os.path.join(experiment_dir, 'phase1_config.yaml'), 'w') as f:
+            yaml.dump(config_dict['phase1_config'], f)
+
         print(f"Phase 1 config: {phase1_config}")
         train_fundamental_form_predictor(
             phase1_model_dir,
@@ -658,6 +670,10 @@ if __name__ == '__main__':
         phase2_config = TrainingConfig(
             **config_dict['phase2_config']
         )
+
+        with open(os.path.join(experiment_dir, 'phase2_config.yaml'), 'w') as f:
+            yaml.dump(config_dict['phase2_config'], f)
+
         print(f"Phase 2 config: {phase2_config}")
         train_fundamental_form_predictor(
             phase2_model_dir,
@@ -679,6 +695,10 @@ if __name__ == '__main__':
         phase3_config = TrainingConfig(
             **config_dict['phase3_config']
         )
+
+        with open(os.path.join(experiment_dir, 'phase3_config.yaml'), 'w') as f:
+            yaml.dump(config_dict['phase3_config'], f)
+
         print(f"Phase 3 config: {phase3_config}")
         train_fundamental_form_predictor(
             phase3_model_dir,
@@ -702,6 +722,10 @@ if __name__ == '__main__':
         phase4_config = TrainingConfig(
             **config_dict['phase4_config']
         )
+
+        with open(os.path.join(experiment_dir, 'phase4_config.yaml'), 'w') as f:
+            yaml.dump(config_dict['phase4_config'], f)
+
         print(f"Phase 4 config: {phase4_config}")
         train_fundamental_form_predictor(
             phase4_model_dir,

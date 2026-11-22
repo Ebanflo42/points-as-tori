@@ -732,6 +732,7 @@ def torus_distance_gradient_masked_with_uncertainty(
 
 
 def torus_distance_gradient_masked_with_uncertainty_chunked(
+    lambda_coefficient: float,
     mask: jnp.ndarray,                    # (n_devices, max_points)
     queries: np.ndarray,                  # (n_devices, batch, n_queries, 3)
     points: jnp.ndarray,                  # (n_devices, max_points, 3)
@@ -739,7 +740,6 @@ def torus_distance_gradient_masked_with_uncertainty_chunked(
     axes: jnp.ndarray,                    # (n_devices, max_points, 2)
     major_radii: jnp.ndarray,             # (n_devices, max_points)
     minor_radii: jnp.ndarray,             # (n_devices, max_points)
-    neighborhood_radii: jnp.ndarray,      # (n_devices, max_points)
     uncertainties: jnp.ndarray,           # (n_devices, max_points)
     n_chunks: int = 800
 ):
@@ -750,7 +750,15 @@ def torus_distance_gradient_masked_with_uncertainty_chunked(
     for i in range(0, queries.shape[1], chunk_size):
         these_queries = jnp.asarray(queries[:, i : i + chunk_size])
         dist, grad, normed_uncertainty = torus_distance_gradient_masked_with_uncertainty(
-            mask, these_queries, points, centers, axes, major_radii, minor_radii, neighborhood_radii, uncertainties
+            lambda_coefficient,
+            mask,
+            these_queries,
+            points,
+            centers,
+            axes,
+            major_radii,
+            minor_radii,
+            uncertainties
         )
         result_dist.append(np.asarray(dist))
         result_grad.append(np.asarray(grad))

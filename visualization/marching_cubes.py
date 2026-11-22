@@ -14,20 +14,22 @@ from flax import nnx
 from pointsastori.torus_utils import torus_precompute_masked_sharded, torus_distance_gradient_masked_with_uncertainty_chunked
 from pointsastori.mesh_sampling_jax import signed_distance_to_mesh
 from pointsastori.network import FundamentalFormPredictorWithUncertainty, ModelConfig
-from .vis_utils import *
+from vis_utils import *
 
 from typing import *
 
 
 
-def torus_marching_cubes(n_chunks: int,
-                         points: jnp.ndarray,
-                         centers: jnp.ndarray,
-                         axes: jnp.ndarray,
-                         major_radii: jnp.ndarray,
-                         minor_radii: jnp.ndarray,
-                         uncertainties: jnp.ndarray,
-                         faces=None
+def torus_marching_cubes(
+    lambda_coefficient: float,
+    n_chunks: int,
+    points: jnp.ndarray,
+    centers: jnp.ndarray,
+    axes: jnp.ndarray,
+    major_radii: jnp.ndarray,
+    minor_radii: jnp.ndarray,
+    uncertainties: jnp.ndarray,
+    faces=None
 ):
 
     grid = np.stack(np.meshgrid(
@@ -37,6 +39,7 @@ def torus_marching_cubes(n_chunks: int,
     ), axis=-1).reshape((1, -1, 3)).astype(np.float32)
 
     d, grads, _ = torus_distance_gradient_masked_with_uncertainty_chunked(
+        lambda_coefficient,
         jnp.ones(points.shape[:2], dtype=jnp.bool),
         grid,
         points,
@@ -78,6 +81,7 @@ def torus_marching_cubes(n_chunks: int,
     print(f"VERTICES SHAPE: {verts.shape}")
 
     _, _, uncertainties = torus_distance_gradient_masked_with_uncertainty_chunked(
+        lambda_coefficient,
         jnp.ones(points.shape[:2], dtype=jnp.bool),
         verts[np.newaxis],
         points,
@@ -139,6 +143,7 @@ if __name__ == "__main__":
 
     parser = ArgumentParser()
     parser.add_argument("--model_path", type=str, required=True, help="Path to orbax checkpoint")
+    parser.add_argument("--lambda_coefficient", type=float, default=64.0, help="Exponential decay of blending coefficients")
     parser.add_argument("--n_layers", type=int, default=8, help="Expected number of transformer layers in the checkpoint")
     parser.add_argument("--mlp_width", type=int, default=256, help="Expected width of MLP layers in the checkpoint")
     parser.add_argument("--mha_width", type=int, default=128, help="Expected width of MHA layers in the checkpoint")
@@ -151,7 +156,7 @@ if __name__ == "__main__":
 
     print("Loading model . . .")
     config = ModelConfig(args.n_layers, args.mha_width, args.mlp_width, 8)
-    model = FundamentalFormPredictorWithUncertainty(config)
+    model = FundamentalFormPredictorWithUncertainty(config, rngs=nnx.Rngs(0))
     model.restore_from_checkpoint(os.path.abspath(args.model_path))
     param_tree = nnx.state(model, nnx.Param)
     param_count = sum(p.size for p in jax.tree_util.tree_leaves(param_tree))
@@ -159,6 +164,7 @@ if __name__ == "__main__":
 
     print("Loading shape . . .")
     if args.shape == "bunny":
+        print("LOADING BUNNY!")
         points, normals, neighbors = load_bunny()
         faces = None
     elif args.shape == "snail":
@@ -168,13 +174,13 @@ if __name__ == "__main__":
         points, normals, neighbors = load_tooth()
         faces = None
     elif args.shape == "block":
+        print("LOADING BLOCK!")
         points, normals, neighbors, faces = load_block()
     elif args.shape == "femur":
         points, normals, neighbors, faces = load_femur()
     elif args.shape == "knot":
         points, normals, neighbors, faces = load_knot()
 
-    points, normals, neighbors, faces = load_block()
     print(f"x y z min max {points[:, 0].min()} {points[:, 0].max()} {points[:, 1].min()} {points[:, 1].max()} {points[:, 2].min()} {points[:, 2].max()}")
     n_points = len(points)
     mask = jnp.ones((1, n_points), dtype=jnp.bool)
@@ -195,7 +201,8 @@ if __name__ == "__main__":
     )
 
     block_verts, block_faces, block_colors = torus_marching_cubes(
-        args.n_chunks,
+        args.lambda_coefficient,
+        args.n_vertex_chunks,
         points[np.newaxis],
         centers,
         axes,
