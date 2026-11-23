@@ -51,7 +51,8 @@ def SDF_loss_with_normals(
     true_distances
 ):
     uncertainties_pos = nnx.softplus(uncertainties)
-    pred_normals = pred_normals/jnp.maximum(1e-10, jnp.linalg.norm(pred_normals))
+    pred_normals = pred_normals / \
+        jnp.maximum(1e-10, jnp.linalg.norm(pred_normals, axis=-1, keepdims=True))
 
     centers, axes, major_radii, minor_radii = torus_precompute_masked_sharded(
         mask, positions, normals, coefficients
@@ -101,8 +102,10 @@ def SDF_loss_with_normals(
     normalized_normals = normals / \
         jnp.maximum(1e-10, jnp.linalg.norm(normals, axis=-1, keepdims=True))
     normal_loss = jnp.mean(1.0 - \
-        jnp.sum(pred_normals*normalized_normals, axis=-1)
+        jnp.sum(normalized_normals*pred_normals, axis=-1)
     )
+    #normal_loss = jnp.mean(jnp.abs(normalized_normals - pred_normals))
+    #normal_loss = jnp.mean(jnp.abs(pred_normals))
 
     uncertainty_loss = 0.5*jnp.mean(uncertainty_safe**2 - 2*jnp.log(uncertainty_safe) - 1)
 
@@ -453,7 +456,7 @@ def train_fundamental_form_predictor(
                 float(jax.device_get(loss_dict['uncertainty_loss']))
             )
             epoch_normal_losses.append(
-                float(jax.device_get(loss_dict['uncertainty_loss']))
+                float(jax.device_get(loss_dict['normal_loss']))
             )
 
             if group_i % training_config.print_every == 0 and group_i > 0:
@@ -498,6 +501,7 @@ def train_fundamental_form_predictor(
                 val_shape_losses = []
                 val_shape_eikonality_losses = []
                 val_shape_uncertainty_losses = []
+                val_shape_normal_losses = []
 
                 for val_shape_idx in range(n_val_shapes):
                     val_key = jax.random.fold_in(epoch_key, 10000 + val_shape_idx)
@@ -527,6 +531,7 @@ def train_fundamental_form_predictor(
                     batch_val_losses = []
                     batch_val_eikonality_losses = []
                     batch_val_uncertainty_losses = []
+                    batch_val_normal_losses = []
 
                     if jnp.sum(val_mask) > 0:
                         vl, val_loss_dict = SDF_loss_with_normals(
@@ -545,6 +550,7 @@ def train_fundamental_form_predictor(
                         batch_val_losses.append(float(vl))
                         batch_val_eikonality_losses.append(float(val_loss_dict['eikonality_loss']))
                         batch_val_uncertainty_losses.append(float(val_loss_dict['uncertainty_loss']))
+                        batch_val_normal_losses.append(float(val_loss_dict['normal_loss']))
 
                     if len(batch_val_losses) > 0:
                         val_shape_losses.append(np.mean(batch_val_losses))
@@ -554,17 +560,23 @@ def train_fundamental_form_predictor(
                         val_shape_uncertainty_losses.append(
                             np.mean(batch_val_uncertainty_losses)
                         )
+                        val_shape_normal_losses.append(
+                            np.mean(batch_val_normal_losses)
+                        )
 
                 val_loss = np.mean(val_shape_losses)
                 val_eik  = np.mean(val_shape_eikonality_losses)
                 val_unc = np.mean(val_shape_uncertainty_losses)
+                val_norm = np.mean(val_shape_normal_losses)
 
                 validation_losses.append(val_loss)
                 validation_epochs.append(epoch)
                 print(
-                    f'    {"validation:":<{LABEL_WIDTH}}{val_loss:<{VALUE_WIDTH}.6f}'
-                    f'{"eikonality:":<{LABEL_WIDTH}}{val_eik:<{VALUE_WIDTH}.6f}'
-                    f'uncertainty = {val_unc:.6f}'
+                    f'validation:\n'
+                    f'    {"total loss:":<{LABEL_WIDTH}}{val_loss:<{VALUE_WIDTH}.6f}  '
+                    f'{"eikonality:":<{LABEL_WIDTH}}{val_eik:<{VALUE_WIDTH}.6f}  '
+                    f'uncertainty = {val_unc:.6f}  '
+                    f'normal = {val_norm:.6f}'
                 )
                 model.train()
 

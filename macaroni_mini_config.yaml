@@ -1,8 +1,8 @@
-experiment_name: "macaroni_mini_net_with_normals3"
+experiment_name: "macaroni_mini_net_with_normals2"
 seed: 0
 lambda_coefficient: 64
 uncertainty_coefficient: 0.03
-normals_coefficient: 10.0
+normals_coefficient: 0.3
 
 model_config:
     n_layers: 8
