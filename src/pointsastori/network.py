@@ -10,7 +10,7 @@ from flax import nnx
 from dataclasses import dataclass
 
 from .linear_least_squares import least_squares_coefficients
-from .torus_utils import orthonormal_basis_with_rotation
+from .torus_utils import orthonormal_basis_with_rotation, torus_precompute_sharded, torus_signed_distance
 from .shape_3d import *
 
 
@@ -26,6 +26,8 @@ class ModelConfig:
     mha_width: int
     mlp_width: int
     n_heads: int
+    neighborhood_size: int
+    mask_center_normal: bool
 
 
 class TransformerBlock(nnx.Module):
@@ -675,6 +677,12 @@ class FundamentalFormPredictorWithNormals(nnx.Module):
         self.mha_width = config.mha_width
         self.mlp_width = config.mlp_width
         self.n_heads = config.n_heads
+        self.neighborhood_size = config.neighborhood_size
+        self.mask_center_normal = config.mask_center_normal
+
+        self.normals_mask = np.ones((1, 1, self.neighborhood_size, 1), dtype=np.float32)
+        if self.mask_center_normal:
+            self.normals_mask[0, 0, 0] = 0.0
 
         self.checkpointer = ocp.StandardCheckpointer()
 
@@ -702,10 +710,10 @@ class FundamentalFormPredictorWithNormals(nnx.Module):
         self.mlp = nnx.Sequential(
             nnx.Linear(
                 config.mha_width,
-                7,
+                6,
                 kernel_init=nnx.initializers.zeros_init(),
                 bias_init=nnx.initializers.constant(
-                    jnp.array([0.0, 0.0, 0.0, 0.0, -0.5, -0.5, 0.75]
+                    jnp.array([0.0, 0.0, 0.0, 0.0, -0.5, -0.5]
                 )),
                 rngs=rngs,
             ),
@@ -728,7 +736,9 @@ class FundamentalFormPredictorWithNormals(nnx.Module):
         Returns:
             coefficients: [batch, 6] (a00, a01, a10, a11, a02, a20)
         """
-        n_shapes, batch_size, k, d = positions.shape
+        n_devices, batch_size, k, d = positions.shape
+
+        normals = self.normals_mask*normals
 
         # input_features: [batch, k, embed_dim]
         # scale: [batch, ]
@@ -757,7 +767,6 @@ class FundamentalFormPredictorWithNormals(nnx.Module):
                 coeffs[:, :, 3] / scale,  # a11
                 coeffs[:, :, 4] / scale,  # a02
                 coeffs[:, :, 5] / scale,  # a20
-                coeffs[:, :, 6] # uncertainty
             ],
             axis=-1,
         )

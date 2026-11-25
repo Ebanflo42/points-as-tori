@@ -11,9 +11,9 @@ import jax
 import jax.numpy as jnp
 from flax import nnx
 
-from pointsastori.torus_utils import torus_precompute_masked_sharded, torus_distance_gradient_masked_with_uncertainty_chunked
+from pointsastori.torus_utils import torus_precompute_sharded, torus_distance_gradient_masked_with_uncertainty_chunked, torus_distance_to_neighborhoods
 from pointsastori.mesh_sampling_jax import signed_distance_to_mesh
-from pointsastori.network import FundamentalFormPredictorWithUncertainty, ModelConfig
+from pointsastori.network import FundamentalFormPredictorWithNormals, ModelConfig
 from vis_utils import *
 
 from typing import *
@@ -77,9 +77,14 @@ def torus_marching_cubes(
     verts -= 1
     # for some reason, x and y coordinates of the vertices get permuted at some point, so fix that
     verts = np.stack((verts[:, 1], verts[:, 0], verts[:, 2]), axis=-1)
-    print(f"VERTICES S MIN MAX X Y Z {verts[:, 0].min()} {verts[:, 0].max()} {verts[:, 1].min()} {verts[:, 1].max()} {verts[:, 2].min()} {verts[:, 2].max()}")
-    print(f"VERTICES SHAPE: {verts.shape}")
 
+    vert_to_point = jnp.linalg.norm(verts[:, np.newaxis] - points, axis=-1)
+    closest_point = jnp.argmin(vert_to_point, axis=1)
+    vert_uncertainties = uncertainties[0, closest_point]
+    vert_uncertainties = (vert_uncertainties - vert_uncertainties.min()) \
+        / (vert_uncertainties.max() - vert_uncertainties.min())
+
+    """
     _, _, uncertainties = torus_distance_gradient_masked_with_uncertainty_chunked(
         lambda_coefficient,
         jnp.ones(points.shape[:2], dtype=jnp.bool),
@@ -95,7 +100,8 @@ def torus_marching_cubes(
 
     uncertainties = uncertainties[0]
     uncertainties = (uncertainties - uncertainties.min())/(uncertainties.max() - uncertainties.min())
-    hue = 0.7 - 0.7*uncertainties
+    """
+    hue = 0.7 - 0.7*vert_uncertainties
     colors = hsv_to_rgb(jnp.stack((
         hue, np.ones_like(hue), np.ones_like(hue)
     ), axis=-1))
@@ -156,7 +162,7 @@ if __name__ == "__main__":
 
     print("Loading model . . .")
     config = ModelConfig(args.n_layers, args.mha_width, args.mlp_width, 8)
-    model = FundamentalFormPredictorWithUncertainty(config, rngs=nnx.Rngs(0))
+    model = FundamentalFormPredictorWithNormals(config, rngs=nnx.Rngs(0))
     model.restore_from_checkpoint(os.path.abspath(args.model_path))
     param_tree = nnx.state(model, nnx.Param)
     param_count = sum(p.size for p in jax.tree_util.tree_leaves(param_tree))
@@ -164,7 +170,6 @@ if __name__ == "__main__":
 
     print("Loading shape . . .")
     if args.shape == "bunny":
-        print("LOADING BUNNY!")
         points, normals, neighbors = load_bunny()
         faces = None
     elif args.shape == "snail":
@@ -174,7 +179,6 @@ if __name__ == "__main__":
         points, normals, neighbors = load_tooth()
         faces = None
     elif args.shape == "block":
-        print("LOADING BLOCK!")
         points, normals, neighbors, faces = load_block()
     elif args.shape == "femur":
         points, normals, neighbors, faces = load_femur()
@@ -183,7 +187,6 @@ if __name__ == "__main__":
 
     print(f"x y z min max {points[:, 0].min()} {points[:, 0].max()} {points[:, 1].min()} {points[:, 1].max()} {points[:, 2].min()} {points[:, 2].max()}")
     n_points = len(points)
-    mask = jnp.ones((1, n_points), dtype=jnp.bool)
 
     jax_points, jax_normals, jax_neighbors = \
         jnp.asarray(points[neighbors]), jnp.asarray(normals[neighbors]), jnp.asarray(neighbors)
@@ -191,14 +194,20 @@ if __name__ == "__main__":
     print("Evaluating tori . . .")
     model_out = model(jax_points[jnp.newaxis], jax_normals[jnp.newaxis])
     t0 = time()
-    model_out = model(jax_points[jnp.newaxis], jax_normals[jnp.newaxis])
+    model_out, _ = model(jax_points[jnp.newaxis], jax_normals[jnp.newaxis])
     t1 = time()
     print(f"Time for pre-computing {n_points} neighborhoods: {t1 - t0}")
     coefficients = model_out[..., :-1]
     uncertainties = model_out[..., -1]
-    centers, axes, major_radii, minor_radii = torus_precompute_masked_sharded(
-        mask, points[np.newaxis], normals[np.newaxis], coefficients
+    centers, axes, major_radii, minor_radii = torus_precompute_sharded(
+        points[np.newaxis], normals[np.newaxis], coefficients
     )
+
+    residuals = torus_distance_to_neighborhoods(
+        jax_points[jnp.newaxis], centers, axes, major_radii, minor_radii
+    )
+    residuals = np.asarray(residuals.block_until_ready())
+    uncertainties = np.mean(residuals**2, axis=-1)
 
     block_verts, block_faces, block_colors = torus_marching_cubes(
         args.lambda_coefficient,

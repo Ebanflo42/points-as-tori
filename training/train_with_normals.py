@@ -17,12 +17,11 @@ from jax.experimental import mesh_utils
 
 from pointsastori.mesh_sampling_jax import generate_shape_features
 from pointsastori.network import FundamentalFormPredictorWithNormals, ModelConfig
-from pointsastori.torus_utils import torus_precompute_masked_sharded, torus_distance_gradient_masked_with_uncertainty
+from pointsastori.torus_utils import torus_precompute_sharded, torus_distance_gradient_masked
 from train_with_uncertainty import TrainingConfig
 from train import load_mesh_training_data
 
 from typing import *
-
 
 
 def build_device_mesh():
@@ -39,26 +38,26 @@ def build_device_mesh():
 
 def SDF_loss_with_normals(
     lambda_coefficient,
-    uncertainty_coefficient,
+    #uncertainty_coefficient,
     normals_coefficient,
     mask,
     positions,
     normals,
     coefficients,
-    uncertainties,
+    #uncertainties,
     pred_normals,
     queries,
     true_distances
 ):
-    uncertainties_pos = nnx.softplus(uncertainties)
+    #uncertainties_pos = nnx.softplus(uncertainties)
     pred_normals = pred_normals / \
-        jnp.maximum(1e-10, jnp.linalg.norm(pred_normals, axis=-1, keepdims=True))
+        jnp.maximum(1e-6, jnp.linalg.norm(pred_normals, axis=-1, keepdims=True))
 
-    centers, axes, major_radii, minor_radii = torus_precompute_masked_sharded(
-        mask, positions, normals, coefficients
+    centers, axes, major_radii, minor_radii = torus_precompute_sharded(
+        positions, normals, coefficients
     )
-    predicted_distances, predicted_gradients, interpolated_uncertainty = \
-        torus_distance_gradient_masked_with_uncertainty(
+    predicted_distances, predicted_gradients = \
+        torus_distance_gradient_masked(
         lambda_coefficient,
         mask,
         queries,
@@ -67,14 +66,14 @@ def SDF_loss_with_normals(
         axes,
         major_radii,
         minor_radii,
-        uncertainties_pos
+        #uncertainties_pos
     )
 
-    uncertainty_safe = jnp.where(jnp.isnan(interpolated_uncertainty),
-                                 jnp.ones_like(interpolated_uncertainty),
-                                 1e-10 + interpolated_uncertainty)
+    #uncertainty_safe = jnp.where(jnp.isnan(interpolated_uncertainty),
+    #                             jnp.ones_like(interpolated_uncertainty),
+    #                             1e-10 + interpolated_uncertainty)
 
-    distance_error = jnp.abs((predicted_distances - true_distances))/uncertainty_safe
+    distance_error = jnp.abs((predicted_distances - true_distances))
     distance_valid_mask = ~jnp.isnan(distance_error)
     distance_error_masked = jnp.sum(distance_error * distance_valid_mask, axis=-1)
     num_valid_distance_queries = jnp.sum(distance_valid_mask)
@@ -104,19 +103,16 @@ def SDF_loss_with_normals(
     normal_loss = jnp.mean(1.0 - \
         jnp.sum(normalized_normals*pred_normals, axis=-1)
     )
-    #normal_loss = jnp.mean(jnp.abs(normalized_normals - pred_normals))
-    #normal_loss = jnp.mean(jnp.abs(pred_normals))
 
-    uncertainty_loss = 0.5*jnp.mean(uncertainty_safe**2 - 2*jnp.log(uncertainty_safe) - 1)
+    #uncertainty_loss = 0.5*jnp.mean(uncertainty_safe**2 - 2*jnp.log(uncertainty_safe) - 1)
 
     loss = distance_loss + eikonality_loss + \
-        uncertainty_coefficient*uncertainty_loss + \
             normals_coefficient*normal_loss
 
     loss_dict = {
         'distance_loss': distance_loss,
         'eikonality_loss': eikonality_loss,
-        'uncertainty_loss': jnp.mean(uncertainty_safe),
+        #'uncertainty_loss': jnp.mean(uncertainty_safe),
         'normal_loss': normal_loss
     }
     return loss, loss_dict
@@ -129,9 +125,9 @@ def FundamentalFormPredictorTrainer(
     model_config: ModelConfig,
     training_config: TrainingConfig,
     total_steps: int,
-    lambda_coefficient: float,
-    uncertainty_coefficient: float,
-    normals_coefficient: float,
+    #lambda_coefficient: float,
+    #uncertainty_coefficient: float,
+    #normals_coefficient: float,
     rngs: nnx.Rngs
 ):
     model = FundamentalFormPredictorWithNormals(
@@ -187,19 +183,17 @@ def FundamentalFormPredictorTrainer(
         def loss_fn(model):
             positions_for_model = jax.vmap(lambda x, i: x[i])(positions, neighbors)
             normals_for_model = jax.vmap(lambda x, i: x[i])(normals, neighbors)
-            model_out, pred_normals = model(positions_for_model, normals_for_model)
-            uncertainty = model_out[..., 6]
-            coeffs = model_out[..., :6]
+            coeffs, pred_normals = model(positions_for_model, normals_for_model)
 
             loss, loss_dict = SDF_loss_with_normals(
-                lambda_coefficient,
-                uncertainty_coefficient,
-                normals_coefficient,
+                training_config.lambda_coefficient,
+                #uncertainty_coefficient,
+                training_config.normals_coefficient,
                 mask,
                 positions,
                 normals,
                 coeffs,
-                uncertainty,
+                #uncertainty,
                 pred_normals,
                 queries,
                 true_distances
@@ -265,13 +259,13 @@ def load_validation_data():
 
 def train_fundamental_form_predictor(
     model_dir: str,
-    seed: int,
+    #seed: int,
     training_data_filenames: List[str],
     model_config: ModelConfig,
     training_config: TrainingConfig,
-    lambda_coefficient: float,
-    uncertainty_coefficient: float,
-    normals_coefficient: float,
+    #lambda_coefficient: float,
+    #uncertainty_coefficient: float,
+    #normals_coefficient: float,
     load_model_path: str = None,
 ):
     LABEL_WIDTH = 18
@@ -279,8 +273,8 @@ def train_fundamental_form_predictor(
 
     assert training_config.queries_per_neighborhood % 3 == 0
 
-    key = jax.random.PRNGKey(seed)
-    rngs = nnx.Rngs(seed)
+    key = jax.random.PRNGKey(training_config.seed)
+    rngs = nnx.Rngs(training_config.seed)
 
     mesh, model_sharding, data_sharding = build_device_mesh()
     n_devices = mesh.devices.size
@@ -305,9 +299,9 @@ def train_fundamental_form_predictor(
         model_config,
         training_config,
         total_steps,
-        lambda_coefficient,
-        uncertainty_coefficient,
-        normals_coefficient,
+        #lambda_coefficient,
+        #uncertainty_coefficient,
+        #normals_coefficient,
         rngs
     )
 
@@ -334,14 +328,14 @@ def train_fundamental_form_predictor(
     print(f'  Batch size (per shape): {pointcloud_size*training_config.queries_per_neighborhood}')
     print(f'  Shapes per step (across GPUs): {n_devices}')
 
-    np.random.seed(seed)
+    np.random.seed(training_config.seed)
 
     for epoch in range(training_config.num_epochs):
         epoch_key = jax.random.fold_in(key, epoch)
         epoch_losses = []
         epoch_distance_losses = []
         epoch_eikonality_losses = []
-        epoch_uncertainty_losses = []
+        #epoch_uncertainty_losses = []
         epoch_normal_losses = []
 
         shuffled_indices = np.random.permutation(total_shapes)
@@ -452,9 +446,9 @@ def train_fundamental_form_predictor(
             epoch_eikonality_losses.append(
                 float(jax.device_get(loss_dict['eikonality_loss']))
             )
-            epoch_uncertainty_losses.append(
-                float(jax.device_get(loss_dict['uncertainty_loss']))
-            )
+            #epoch_uncertainty_losses.append(
+            #    float(jax.device_get(loss_dict['uncertainty_loss']))
+            #)
             epoch_normal_losses.append(
                 float(jax.device_get(loss_dict['normal_loss']))
             )
@@ -463,20 +457,20 @@ def train_fundamental_form_predictor(
                 epoch_train_loss = np.mean(epoch_losses)
                 epoch_distance_loss = np.mean(epoch_distance_losses)
                 epoch_eikonality_loss = np.mean(epoch_eikonality_losses)
-                epoch_uncertainty_loss = np.mean(epoch_uncertainty_losses)
+                #epoch_uncertainty_loss = np.mean(epoch_uncertainty_losses)
                 epoch_normal_loss = np.mean(epoch_normal_losses)
                 print(
                     f'  Epoch {epoch}, group {group_i}/{n_groups}: '
                     f'loss = {epoch_train_loss:.6f}  '
                     f'distance = {epoch_distance_loss:.6f}  '
                     f'eikonality = {epoch_eikonality_loss:.6f}  '
-                    f'uncertainty = {epoch_uncertainty_loss:.6f}  '
+                    #f'uncertainty = {epoch_uncertainty_loss:.6f}  '
                     f'normal = {epoch_normal_loss:.6f}'
                 )
         epoch_train_loss = np.mean(epoch_losses)
         epoch_distance_loss = np.mean(epoch_distance_losses)
         epoch_eikonality_loss = np.mean(epoch_eikonality_losses)
-        epoch_uncertainty_loss = np.mean(epoch_uncertainty_losses)
+        #epoch_uncertainty_loss = np.mean(epoch_uncertainty_losses)
         epoch_normal_loss = np.mean(epoch_normal_losses)
 
         all_train_losses.append(epoch_train_loss)
@@ -485,11 +479,11 @@ def train_fundamental_form_predictor(
 
         if epoch % training_config.save_and_validate_every == 0:
             print(
-                f'Epoch {epoch}:\n'
-                f'    {"total loss:":<{LABEL_WIDTH}}{epoch_train_loss:<{VALUE_WIDTH}.6f}'
-                f'{"distance:":<{LABEL_WIDTH}}{epoch_distance_loss:<{VALUE_WIDTH}.6f}'
-                f'{"eikonality:":<{LABEL_WIDTH}}{epoch_eikonality_loss:<{VALUE_WIDTH}.6f}  '
-                f'uncertainty = {epoch_uncertainty_loss:.6f}  '
+                f'  Epoch {epoch}: '
+                f'loss = {epoch_train_loss:.6f}  '
+                f'distance = {epoch_distance_loss:.6f}  '
+                f'eikonality = {epoch_eikonality_loss:.6f}  '
+                #f'uncertainty = {epoch_uncertainty_loss:.6f}  '
                 f'normal = {epoch_normal_loss:.6f}'
             )
             model.save_to_checkpoint(os.path.abspath(f'{model_dir}_{epoch}'))
@@ -499,6 +493,7 @@ def train_fundamental_form_predictor(
                 model.eval()
                 n_val_shapes = len(val_positions)
                 val_shape_losses = []
+                val_shape_dist_losses = []
                 val_shape_eikonality_losses = []
                 val_shape_uncertainty_losses = []
                 val_shape_normal_losses = []
@@ -523,59 +518,64 @@ def train_fundamental_form_predictor(
                         n_queries=training_config.queries_per_neighborhood,
                     )
 
-                    val_output, val_pred_normals = \
+                    val_coeffs, val_pred_normals = \
                         model(val_pos[val_neigh][jnp.newaxis], val_norm[val_neigh][jnp.newaxis])
-                    val_coeffs = val_output[..., :6]
-                    val_uncertainty = val_output[..., 6]
 
                     batch_val_losses = []
+                    batch_val_dist_losses = []
                     batch_val_eikonality_losses = []
-                    batch_val_uncertainty_losses = []
+                    #batch_val_uncertainty_losses = []
                     batch_val_normal_losses = []
 
                     if jnp.sum(val_mask) > 0:
                         vl, val_loss_dict = SDF_loss_with_normals(
-                            lambda_coefficient,
-                            uncertainty_coefficient,
-                            normals_coefficient,
+                            training_config.lambda_coefficient,
+                            #uncertainty_coefficient,
+                            training_config.normals_coefficient,
                             val_mask[jnp.newaxis],
                             val_pos[jnp.newaxis],
                             val_norm[jnp.newaxis],
                             val_coeffs,
-                            val_uncertainty,
+                            #val_uncertainty,
                             val_pred_normals,
                             val_queries.reshape((1, -1, 3)),
                             val_distances.reshape((1, -1,))
                         )
                         batch_val_losses.append(float(vl))
+                        batch_val_dist_losses.append(float(val_loss_dict['distance_loss']))
                         batch_val_eikonality_losses.append(float(val_loss_dict['eikonality_loss']))
-                        batch_val_uncertainty_losses.append(float(val_loss_dict['uncertainty_loss']))
+                        #batch_val_uncertainty_losses.append(float(val_loss_dict['uncertainty_loss']))
                         batch_val_normal_losses.append(float(val_loss_dict['normal_loss']))
 
                     if len(batch_val_losses) > 0:
                         val_shape_losses.append(np.mean(batch_val_losses))
+                        val_shape_dist_losses.append(
+                            np.mean(batch_val_dist_losses)
+                        )
                         val_shape_eikonality_losses.append(
                             np.mean(batch_val_eikonality_losses)
                         )
-                        val_shape_uncertainty_losses.append(
-                            np.mean(batch_val_uncertainty_losses)
-                        )
+                        #val_shape_uncertainty_losses.append(
+                        #    np.mean(batch_val_uncertainty_losses)
+                        #)
                         val_shape_normal_losses.append(
                             np.mean(batch_val_normal_losses)
                         )
 
                 val_loss = np.mean(val_shape_losses)
+                val_dist = np.mean(val_shape_dist_losses)
                 val_eik  = np.mean(val_shape_eikonality_losses)
-                val_unc = np.mean(val_shape_uncertainty_losses)
+                #val_unc = np.mean(val_shape_uncertainty_losses)
                 val_norm = np.mean(val_shape_normal_losses)
 
                 validation_losses.append(val_loss)
                 validation_epochs.append(epoch)
                 print(
-                    f'validation:\n'
-                    f'    {"total loss:":<{LABEL_WIDTH}}{val_loss:<{VALUE_WIDTH}.6f}  '
-                    f'{"eikonality:":<{LABEL_WIDTH}}{val_eik:<{VALUE_WIDTH}.6f}  '
-                    f'uncertainty = {val_unc:.6f}  '
+                    f'  validation: '
+                    f'loss = {val_loss:.6f}  '
+                    f'distance = {val_dist:.6f}  '
+                    f'eikonality = {val_eik:.6f}  '
+                    #f'uncertainty = {epoch_uncertainty_loss:.6f}  '
                     f'normal = {val_norm:.6f}'
                 )
                 model.train()
@@ -605,15 +605,15 @@ if __name__ == '__main__':
     else:
         os.makedirs(experiment_dir)
 
-    seed = config_dict['seed']
-    lambda_coefficient = config_dict['lambda_coefficient']
-    uncertainty_coefficient = config_dict['uncertainty_coefficient']
-    normals_coefficient = config_dict['normals_coefficient']
+    #seed = config_dict['seed']
+    #lambda_coefficient = config_dict['lambda_coefficient']
+    #uncertainty_coefficient = config_dict['uncertainty_coefficient']
+    #normals_coefficient = config_dict['normals_coefficient']
 
-    np.save(os.path.join(experiment_dir, "seed.npy"), seed)
-    np.save(os.path.join(experiment_dir, "lambda_coefficient.npy"), lambda_coefficient)
-    np.save(os.path.join(experiment_dir, "uncertainty_coefficient.npy"), uncertainty_coefficient)
-    np.save(os.path.join(experiment_dir, "normals_coefficient.npy"), normals_coefficient)
+    #np.save(os.path.join(experiment_dir, "seed.npy"), seed)
+    #np.save(os.path.join(experiment_dir, "lambda_coefficient.npy"), lambda_coefficient)
+    #np.save(os.path.join(experiment_dir, "uncertainty_coefficient.npy"), uncertainty_coefficient)
+    #np.save(os.path.join(experiment_dir, "normals_coefficient.npy"), normals_coefficient)
 
     model_config = ModelConfig(
         **config_dict['model_config']
@@ -638,13 +638,13 @@ if __name__ == '__main__':
         print(f"Pretraining config: {pretraining_config}")
         train_fundamental_form_predictor(
             pretraining_model_dir,
-            seed,
+            #seed,
             pretraining_data_filenames,
             model_config,
             pretraining_config,
-            lambda_coefficient,
-            uncertainty_coefficient,
-            normals_coefficient,
+            #lambda_coefficient,
+            #uncertainty_coefficient,
+            #normals_coefficient,
         )
 
     # Phase 0: Nicely sampled blobs
@@ -662,13 +662,13 @@ if __name__ == '__main__':
         print(f"Phase 0 config: {phase0_config}")
         train_fundamental_form_predictor(
             phase0_model_dir,
-            seed,
+            #seed,
             phase0_data_filenames,
             model_config,
             phase0_config,
-            lambda_coefficient,
-            uncertainty_coefficient,
-            normals_coefficient,
+            #lambda_coefficient,
+            #uncertainty_coefficient,
+            #normals_coefficient,
             load_model_path=pretraining_model_dir
         )
 
@@ -690,13 +690,13 @@ if __name__ == '__main__':
         print(f"Phase 1 config: {phase1_config}")
         train_fundamental_form_predictor(
             phase1_model_dir,
-            seed,
+            #seed,
             phase1_data_filenames,
             model_config,
             phase1_config,
-            lambda_coefficient,
-            uncertainty_coefficient,
-            normals_coefficient,
+            #lambda_coefficient,
+            #uncertainty_coefficient,
+            #normals_coefficient,
             load_model_path=phase0_model_dir
         )
 
@@ -718,13 +718,13 @@ if __name__ == '__main__':
         print(f"Phase 2 config: {phase2_config}")
         train_fundamental_form_predictor(
             phase2_model_dir,
-            seed,
+            #seed,
             phase2_data_filenames,
             model_config,
             phase2_config,
-            lambda_coefficient,
-            uncertainty_coefficient,
-            normals_coefficient,
+            #lambda_coefficient,
+            #uncertainty_coefficient,
+            #normals_coefficient,
             load_model_path=phase1_model_dir
         )
 
@@ -744,13 +744,13 @@ if __name__ == '__main__':
         print(f"Phase 3 config: {phase3_config}")
         train_fundamental_form_predictor(
             phase3_model_dir,
-            seed,
+            #seed,
             phase3_data_filenames,
             model_config,
             phase3_config,
-            lambda_coefficient,
-            uncertainty_coefficient,
-            normals_coefficient,
+            #lambda_coefficient,
+            #uncertainty_coefficient,
+            #normals_coefficient,
             load_model_path=phase2_model_dir
         )
 
@@ -772,13 +772,13 @@ if __name__ == '__main__':
         print(f"Phase 4 config: {phase4_config}")
         train_fundamental_form_predictor(
             phase4_model_dir,
-            seed,
+            #seed,
             phase4_data_filenames,
             model_config,
             phase4_config,
-            lambda_coefficient,
-            uncertainty_coefficient,
-            normals_coefficient,
+            #lambda_coefficient,
+            #uncertainty_coefficient,
+            #normals_coefficient,
             load_model_path=phase3_model_dir
         )
 

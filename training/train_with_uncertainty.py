@@ -17,7 +17,7 @@ from jax.experimental import mesh_utils
 
 from pointsastori.mesh_sampling_jax import generate_shape_features
 from pointsastori.network import FundamentalFormPredictorWithUncertainty, ModelConfig
-from pointsastori.torus_utils import torus_precompute_masked_sharded, torus_distance_gradient_masked_with_uncertainty
+from pointsastori.torus_utils import torus_precompute_sharded, torus_distance_gradient_masked_with_uncertainty
 from train import load_mesh_training_data
 
 from typing import *
@@ -25,6 +25,9 @@ from typing import *
 
 @dataclass
 class TrainingConfig:
+    seed: int
+    lambda_coefficient: float
+    normals_coefficient: float
     learning_rate: float
     warmup_steps: int
     num_epochs: int
