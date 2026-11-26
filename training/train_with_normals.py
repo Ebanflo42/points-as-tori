@@ -4,6 +4,7 @@ import time
 import yaml
 import numpy as np
 
+from functools import partial
 from dataclasses import dataclass
 from argparse import ArgumentParser
 
@@ -29,6 +30,7 @@ class TrainingConfig:
 
     lambda_coefficient: float
     queries_per_neighborhood: int
+    n_tori_to_blend: int
 
     normals_coefficient: float
     eikonality_coefficient: float
@@ -55,6 +57,7 @@ def build_device_mesh():
 
 def SDF_loss_with_normals(
     lambda_coefficient,
+    n_tori_to_blend,
     normals_coefficient,
     eikonality_coefficient,
     mask,
@@ -71,17 +74,16 @@ def SDF_loss_with_normals(
     centers, axes, major_radii, minor_radii = torus_precompute_sharded(
         positions, normals, coefficients
     )
-    predicted_distances, predicted_gradients = \
-        torus_distance_gradient_masked(
+    predicted_distances, predicted_gradients = torus_distance_gradient_masked(
         lambda_coefficient,
+        n_tori_to_blend,
         mask,
         queries,
         positions,
         centers,
         axes,
         major_radii,
-        minor_radii,
-        #uncertainties_pos
+        minor_radii
     )
 
     distance_error = jnp.abs((predicted_distances - true_distances))
@@ -191,6 +193,7 @@ def FundamentalFormPredictorTrainer(
 
             loss, loss_dict = SDF_loss_with_normals(
                 training_config.lambda_coefficient,
+                training_config.n_tori_to_blend,
                 training_config.normals_coefficient,
                 training_config.eikonality_coefficient,
                 mask,
@@ -514,6 +517,7 @@ def train_fundamental_form_predictor(
                     if jnp.sum(val_mask) > 0:
                         vl, val_loss_dict = SDF_loss_with_normals(
                             training_config.lambda_coefficient,
+                            training_config.n_tori_to_blend,
                             training_config.normals_coefficient,
                             training_config.eikonality_coefficient,
                             val_mask[jnp.newaxis],
@@ -549,11 +553,11 @@ def train_fundamental_form_predictor(
                 validation_losses.append(val_loss)
                 validation_epochs.append(epoch)
                 print(
-                    f'  validation: '
+                    f'\n  Validation: '
                     f'loss = {val_loss:.6f}  '
                     f'distance = {val_dist:.6f}  '
                     f'eikonality = {val_eik:.6f}  '
-                    f'normal = {val_norm:.6f}'
+                    f'normal = {val_norm:.6f}\n'
                 )
                 model.train()
 
@@ -577,8 +581,8 @@ if __name__ == '__main__':
     experiment_dir = os.path.join('models', experiment_name)
 
     if os.path.exists(experiment_dir):
-        print(f"WARNING: EXPERIMENT DIRECTORY {experiment_dir} ALREADY EXISTS!!! "
-              "ASSUMING THIS IS INTENTIONAL AND CONTINUING!!!")
+        print(f"WARNING: Experiment directory {experiment_dir} already exists! "
+              "This will overwrite any existing config files and fail if checkpoints have been saved!")
     else:
         os.makedirs(experiment_dir)
 

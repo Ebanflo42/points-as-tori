@@ -10,7 +10,7 @@ from flax import nnx
 from dataclasses import dataclass
 
 from .linear_least_squares import least_squares_coefficients
-from .torus_utils import orthonormal_basis_with_rotation, torus_precompute_sharded, torus_signed_distance
+from .torus_utils import orthonormal_basis_with_rotation, torus_precompute, torus_signed_distance
 from .shape_3d import *
 
 

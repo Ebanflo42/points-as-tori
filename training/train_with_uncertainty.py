@@ -17,7 +17,7 @@ from jax.experimental import mesh_utils
 
 from pointsastori.mesh_sampling_jax import generate_shape_features
 from pointsastori.network import FundamentalFormPredictorWithUncertainty, ModelConfig
-from pointsastori.torus_utils import torus_precompute_sharded, torus_distance_gradient_masked_with_uncertainty
+from pointsastori.torus_utils import torus_precompute, torus_distance_gradient_masked_with_uncertainty
 from train import load_mesh_training_data
 
 from typing import *
@@ -48,7 +48,7 @@ def SDF_loss_with_uncertainty(
 ):
     uncertainties_pos = nnx.softplus(uncertainties)
 
-    centers, axes, major_radii, minor_radii = torus_precompute_masked_sharded(
+    centers, axes, major_radii, minor_radii = torus_precompute_masked(
         mask, positions, normals, coefficients
     )
     predicted_distances, predicted_gradients, interpolated_uncertainty = \

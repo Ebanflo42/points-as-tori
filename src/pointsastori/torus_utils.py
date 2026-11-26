@@ -145,12 +145,9 @@ def _compute_weights_from_distances(
     # top_k on negated distances: invalid points → -inf so they're never selected.
     neg_distances = jnp.where(m, -distances, -jnp.inf)
 
-    max_points = distances.shape[-2]
-    k_actual = min(n_tori_to_blend, max_points)
-
     # get top 64 closest distances
-    # (device, batch, n_queries, k_actual, 1)
-    neg_knn, indices = jax.lax.top_k(neg_distances, k_actual, axis=-2)
+    # (device, batch, n_queries, n_tori, 1)
+    neg_knn, indices = jax.lax.top_k(neg_distances, n_tori_to_blend, axis=-2)
     # positive, ascending order (nearest first)
     knn_dists = -neg_knn
 
@@ -197,12 +194,9 @@ def _compute_weights_and_grads_from_distances(
     # top_k on negated distances: invalid points → -inf so they're never selected.
     neg_distances = jnp.where(m, -distances, -jnp.inf)
 
-    max_points = distances.shape[-2]
-    k_actual = min(n_tori_to_blend, max_points)
-
     # get top 64 closest distances
     # (device, batch, n_queries, k_actual, 1)
-    neg_knn, indices = jax.lax.top_k(neg_distances, k_actual, axis=-2)
+    neg_knn, indices = jax.lax.top_k(neg_distances, n_tori_to_blend, axis=-2)
     # positive, ascending order (nearest first)
     knn_dists = -neg_knn
 
@@ -392,7 +386,7 @@ def torus_precompute(
 
 
 @jit
-def torus_precompute(
+def torus_precompute_sharded(
     points: jnp.ndarray,     # (n_devices, max_points, 3)
     normals: jnp.ndarray,    # (n_devices, max_points, 3)
     coeffs: jnp.ndarray,     # (n_devices, max_points, 6)
@@ -435,7 +429,7 @@ def torus_signed_distance(q, center, axis, major_radius, minor_radius):
     return g_z
 
 
-@jit
+@jit(static_argnums=(0, 1))
 def torus_distance_masked(
     lambda_coefficient: float,
     n_tori_to_blend: int,
@@ -537,7 +531,7 @@ def torus_distance_masked(
     return dist
 
 
-@jit
+@jit(static_argnums=(0, 1))
 def torus_distance_gradient_masked(
     lambda_coefficient: float,
     n_tori_to_blend: int,
@@ -558,6 +552,8 @@ def torus_distance_gradient_masked(
     proceed to use dense array operations on arrays of width only 64.
 
     Args:
+        lambda_coefficient: float - Scaling factor for computing lambda in the blending coefficients
+        n_tori_to_blend: int - Number of tori to blend for a single query point
         mask: (max_points,) - boolean mask indicating valid points
         queries: (batch_size, n_queries, 3) array of query points
         points: (max_points, 3) - may contain padding

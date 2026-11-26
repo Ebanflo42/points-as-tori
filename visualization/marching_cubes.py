@@ -11,7 +11,7 @@ import jax
 import jax.numpy as jnp
 from flax import nnx
 
-from pointsastori.torus_utils import torus_precompute_sharded, torus_distance_gradient_masked_with_uncertainty_chunked, torus_distance_to_neighborhoods
+from pointsastori.torus_utils import torus_precompute, torus_distance_gradient_masked_with_uncertainty_chunked, torus_distance_to_neighborhoods
 from pointsastori.mesh_sampling_jax import signed_distance_to_mesh
 from pointsastori.network import FundamentalFormPredictorWithNormals, ModelConfig
 from vis_utils import *
@@ -199,7 +199,7 @@ if __name__ == "__main__":
     print(f"Time for pre-computing {n_points} neighborhoods: {t1 - t0}")
     coefficients = model_out[..., :-1]
     uncertainties = model_out[..., -1]
-    centers, axes, major_radii, minor_radii = torus_precompute_sharded(
+    centers, axes, major_radii, minor_radii = torus_precompute(
         points[np.newaxis], normals[np.newaxis], coefficients
     )
 
