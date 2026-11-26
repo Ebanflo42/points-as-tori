@@ -28,6 +28,7 @@ class ModelConfig:
     n_heads: int
     neighborhood_size: int
     mask_center_normal: bool
+    seed: int
 
 
 class TransformerBlock(nnx.Module):
@@ -232,7 +233,7 @@ class InputFeaturesWithNormals(nnx.Module):
     """
 
     def __init__(self, mlp_dim: int, output_dim: int, n_freq: int = 0, *, rngs: nnx.Rngs):
-        # Input features: local coordinates (3), normals in local coordinates (3)
+        # Input features: coordinates (3), normals (3)
         input_dim = 6
 
         self.n_freq = n_freq
@@ -248,8 +249,6 @@ class InputFeaturesWithNormals(nnx.Module):
             nnx.Linear(mlp_dim, output_dim, rngs=rngs),
             nnx.LayerNorm(output_dim, rngs=rngs),  # LayerNorm seems to really help here
         )
-
-        self.key = jax.random.PRNGKey(57)
 
     def __call__(
         self,
@@ -665,7 +664,6 @@ class FundamentalFormPredictorWithNormals(nnx.Module):
     def __init__(
         self,
         config: ModelConfig,
-        rngs: nnx.Rngs,
         dropout_rate: float = 0.0,
     ):
         """
@@ -679,10 +677,13 @@ class FundamentalFormPredictorWithNormals(nnx.Module):
         self.n_heads = config.n_heads
         self.neighborhood_size = config.neighborhood_size
         self.mask_center_normal = config.mask_center_normal
+        self.seed = config.seed
 
         self.normals_mask = np.ones((1, 1, self.neighborhood_size, 1), dtype=np.float32)
         if self.mask_center_normal:
             self.normals_mask[0, 0, 0] = 0.0
+
+        self.rngs = nnx.Rngs(self.seed)
 
         self.checkpointer = ocp.StandardCheckpointer()
 
@@ -690,7 +691,7 @@ class FundamentalFormPredictorWithNormals(nnx.Module):
             config.mlp_width,
             config.mha_width,
             n_freq=0,
-            rngs=rngs
+            rngs=self.rngs
         )
 
         self.blocks = nnx.List(
@@ -699,11 +700,11 @@ class FundamentalFormPredictorWithNormals(nnx.Module):
                 config.n_heads,
                 config.mlp_width,
                 dropout_rate,
-                rngs=rngs)
+                rngs=self.rngs)
              for _ in range(config.n_layers)]
         )
 
-        self.final_norm = nnx.LayerNorm(config.mha_width, rngs=rngs)
+        self.final_norm = nnx.LayerNorm(config.mha_width, rngs=self.rngs)
 
         # Projection
         # (a00, a01, a10, a11, a02, a20, uncertainty)
@@ -715,7 +716,7 @@ class FundamentalFormPredictorWithNormals(nnx.Module):
                 bias_init=nnx.initializers.constant(
                     jnp.array([0.0, 0.0, 0.0, 0.0, -0.5, -0.5]
                 )),
-                rngs=rngs,
+                rngs=self.rngs,
             ),
         )
 
@@ -724,7 +725,7 @@ class FundamentalFormPredictorWithNormals(nnx.Module):
             3,
             kernel_init=nnx.initializers.truncated_normal(1e-3),
             bias_init=nnx.initializers.truncated_normal(1e-3),
-            rngs=rngs,
+            rngs=self.rngs,
         )
 
     @nnx.jit

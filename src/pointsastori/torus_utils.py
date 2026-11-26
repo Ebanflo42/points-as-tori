@@ -122,35 +122,9 @@ def rotation_to_cartesian_jax(axes: jnp.ndarray) -> jnp.ndarray:
     return jnp.stack([x, y, z], axis=-1)
 
 
-def _compute_shifts_from_distances(distances: jnp.ndarray, mask: jnp.ndarray) -> jnp.ndarray:
-    """
-    Compute per-query shift from a pre-computed distance matrix.
-
-    Args:
-        distances: (batch_size, n_queries, max_points) distances from each query to each point
-        mask: (max_points,) valid-point mask
-
-    Returns:
-        shifts: (batch_size, n_queries)
-    """
-    k = 64
-    max_points = distances.shape[-1]
-    k_actual = min(k, max_points)
-
-    m = mask[jnp.newaxis, jnp.newaxis, :]  # (1, 1, max_points)
-
-    # top_k on negated distances: invalid points → -inf so they're never selected.
-    neg_distances = jnp.where(m, -distances, -jnp.inf)
-    neg_knn, _ = jax.lax.top_k(neg_distances, k_actual)  # (batch, n_queries, k_actual)
-    knn_dists = -neg_knn  # positive, ascending order (nearest first)
-
-    # Shift = 0.5 * max distance among k nearest valid neighbors
-    finite_knn = jnp.where(jnp.isfinite(knn_dists), knn_dists, 0.0)
-    return 0.5 * jnp.max(finite_knn, axis=-1)  # (batch, n_queries)
-
-
-def _compute_weights_and_grads_from_distances_sharded(
+def _compute_weights_from_distances(
         lambda_coefficient: float,
+        n_tori_to_blend: int,
         rVec: jnp.ndarray,
         mask: jnp.ndarray
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
@@ -171,10 +145,60 @@ def _compute_weights_and_grads_from_distances_sharded(
     # top_k on negated distances: invalid points → -inf so they're never selected.
     neg_distances = jnp.where(m, -distances, -jnp.inf)
 
-    # assume for now that there are at least 64 valid points in the point cloud (reasonable assumption)
-    k = 64
     max_points = distances.shape[-2]
-    k_actual = min(k, max_points)
+    k_actual = min(n_tori_to_blend, max_points)
+
+    # get top 64 closest distances
+    # (device, batch, n_queries, k_actual, 1)
+    neg_knn, indices = jax.lax.top_k(neg_distances, k_actual, axis=-2)
+    # positive, ascending order (nearest first)
+    knn_dists = -neg_knn
+
+    # maximum distance of the closest 64 points
+    # (device, batch, n_queries, 1)
+    max_distances = knn_dists[..., -1, :]
+    min_distances = knn_dists[..., 0, :]
+    # masks all points which are not in the top 64
+    # (device, batch, n_queries, max_points)
+    closest_points_mask = (distances <= max_distances[..., jnp.newaxis]).astype(jnp.float32)
+    # exponential coefficients decrease with the distance of the furthest point
+    lambdas = lambda_coefficient/jnp.maximum(NAN_EPSILON, max_distances)
+
+    shifted_distances = distances - min_distances[..., jnp.newaxis]
+    weights = closest_points_mask*jnp.exp(-lambdas[..., jnp.newaxis]*shifted_distances)
+    weights = jnp.where(jnp.isnan(weights), 1, weights)
+
+    normalization = jnp.sum(weights, axis=2)
+
+    return distances, rHat, weights, normalization
+
+
+
+def _compute_weights_and_grads_from_distances(
+        lambda_coefficient: float,
+        n_tori_to_blend: int,
+        rVec: jnp.ndarray,
+        mask: jnp.ndarray
+) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    """Computes the blending weights and the respective gradients
+
+    :param lambda_coefficient: Positive coefficient - lower = smoother but less eikonal blending
+    :param rVec: Differences between query points and point cloud
+    :param mask: mask out invalid point cloud points
+    """
+    # compute distances and normalized direction vectors
+    # (device, batch, query, point, 1)
+    distances = jnp.linalg.norm(rVec, axis=-1, keepdims=True)
+    # (device, batch, query, point, 3)
+    rHat = rVec / jnp.maximum(NAN_EPSILON, distances)
+
+    m = mask[:, jnp.newaxis, :, jnp.newaxis]  # (n_devices, 1, max_points, 1)
+
+    # top_k on negated distances: invalid points → -inf so they're never selected.
+    neg_distances = jnp.where(m, -distances, -jnp.inf)
+
+    max_points = distances.shape[-2]
+    k_actual = min(n_tori_to_blend, max_points)
 
     # get top 64 closest distances
     # (device, batch, n_queries, k_actual, 1)
@@ -213,27 +237,13 @@ def _compute_weights_and_grads_from_distances_sharded(
 
 
 @jit
-def compute_lambdas_jax(shifts: jnp.ndarray) -> jnp.ndarray:
-    """
-    Compute lambda parameter from shift.
-
-    Args:
-        shift: (...,) shift values
-
-    Returns:
-        lam: (...,) lambda values
-    """
-    return 64.0/shifts
-
-
-@jit
 def torus_precompute(
     points: jnp.ndarray,
     normals: jnp.ndarray,
     coeffs: jnp.ndarray,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
     """
-    Only compute torii for valid points (where mask is True).
+    Convert points, normals, and coefficients to centers, axes, major radii, and minor radii.
 
     Args:
         mask: (max_points,) - boolean mask indicating valid points
@@ -382,7 +392,7 @@ def torus_precompute(
 
 
 @jit
-def torus_precompute_sharded(
+def torus_precompute(
     points: jnp.ndarray,     # (n_devices, max_points, 3)
     normals: jnp.ndarray,    # (n_devices, max_points, 3)
     coeffs: jnp.ndarray,     # (n_devices, max_points, 6)
@@ -426,8 +436,9 @@ def torus_signed_distance(q, center, axis, major_radius, minor_radius):
 
 
 @jit
-def torus_distance_gradient_masked(
+def torus_distance_masked(
     lambda_coefficient: float,
+    n_tori_to_blend: int,
     mask: jnp.ndarray,
     queries: jnp.ndarray,
     points: jnp.ndarray,
@@ -437,7 +448,114 @@ def torus_distance_gradient_masked(
     minor_radii: jnp.ndarray,
 ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
     """
-    Only sum over torii at valid points (where mask is True).
+    Only blend torii at valid points (where mask is True).
+
+    NOTE: This implementation calculates all distances from a query to the pointcloud,
+    does a top_k (k=64), then masks all distances which are not in the top k. A more
+    optimal implementation will first compute the k neighbors using a BVH and then
+    proceed to use dense array operations on arrays of width only 64.
+
+    Args:
+        mask: (max_points,) - boolean mask indicating valid points
+        queries: (batch_size, n_queries, 3) array of query points
+        points: (max_points, 3) - may contain padding
+        centers: (max_points, 3) - torii centers
+        axes: (max_points, 2) - torii axes
+        major_radii: (max_points,)
+        minor_radii: (max_points,)
+
+    Returns:
+        distances: (batch_size, n_queries,) array of signed distances
+        gradients: (batch_size, n_queries, 3) array of signed distance gradients
+    """
+    n_devices, batch_size, _ = queries.shape
+
+    # --- Validity mask: keep the device axis ---
+    valid_torus_mask = (
+        mask
+        & jnp.isfinite(centers).all(axis=-1)
+        & jnp.isfinite(axes).all(axis=-1)
+        & jnp.isfinite(major_radii)
+        & jnp.isfinite(minor_radii)
+    )  # (n_devices, max_points)
+
+    axis3d = rotation_to_cartesian_jax(axes)  # (n_devices, max_points, 3)
+
+    # --- Broadcasting: q and p_i are 5D with device axis first ---
+    # (D, B, 1, 3)
+    q = queries[:, :, jnp.newaxis]
+    # (D, 1, P, 3)
+    p_i = points[:, jnp.newaxis]
+
+    # Compute query-to-point distances once and reuse for both shift and weight computation.
+    # This avoids materializing the (batch, n_queries, max_points) distance tensor twice.
+    # (device, batch, max_points, 3)
+    rVec = q - p_i
+    _, _, weights, normalization = \
+        _compute_weights_from_distances(lambda_coefficient, n_tori_to_blend, rVec, mask)
+
+    # Torus parameters, broadcast to (D, 1, 1, P, ...)
+    # (D, 1, P, 3)
+    c_i = centers[:, jnp.newaxis]
+    # (D, 1, P, 3)
+    axis_i = axis3d[:, jnp.newaxis]
+    # (D, 1, P)
+    R_i = major_radii[:, jnp.newaxis]
+    # (D, 1, P)
+    r_i = minor_radii[:, jnp.newaxis]
+    # (D, 1, P)
+    mask_i = valid_torus_mask[:, jnp.newaxis, :]
+
+    # (D, B, P, 3)
+    r_vec = q - c_i
+    # (D, B, P, 3)
+    cross_prod = jnp.cross(r_vec, axis_i)
+    # (D, B, P)
+    v = jnp.linalg.norm(cross_prod, axis=-1)
+
+    # (D, B, P)
+    d1 = v - R_i
+    # (D, B, P)
+    d2 = jnp.sum(r_vec * axis_i, axis=-1)
+    # (D, B, P)
+    d  = jnp.sqrt(d1**2 + d2**2)
+
+    # (D, 1, P)
+    s = jnp.sign(r_i)
+    # (D, B, P)
+    g_z = s * (d - jnp.abs(r_i))
+    # (D, B, P)
+    g_z = jnp.where(mask_i, g_z, 0.0)
+
+    # --- Torus gradient (same math, all arrays are 5D with device axis) ---
+    v_safe = jnp.maximum(v, NAN_EPSILON)
+
+    g = jnp.sum(weights[..., 0] * g_z, axis=-1)  # (batch, n_queries)
+    normalization_safe = jnp.maximum(normalization, NAN_EPSILON)
+    dist = g / normalization_safe[..., 0]
+
+    return dist
+
+
+@jit
+def torus_distance_gradient_masked(
+    lambda_coefficient: float,
+    n_tori_to_blend: int,
+    mask: jnp.ndarray,
+    queries: jnp.ndarray,
+    points: jnp.ndarray,
+    centers: jnp.ndarray,
+    axes: jnp.ndarray,
+    major_radii: jnp.ndarray,
+    minor_radii: jnp.ndarray,
+) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    """
+    Only blend torii at valid points (where mask is True).
+
+    NOTE: This implementation calculates all distances from a query to the pointcloud,
+    does a top_k (k=64), then masks all distances which are not in the top k. A more
+    optimal implementation will first compute the k neighbors using a BVH and then
+    proceed to use dense array operations on arrays of width only 64.
 
     Args:
         mask: (max_points,) - boolean mask indicating valid points
@@ -476,7 +594,7 @@ def torus_distance_gradient_masked(
     # (device, batch, max_points, 3)
     rVec = q - p_i
     _, _, weights, grad_weights, normalization, grad_normalization = \
-        _compute_weights_and_grads_from_distances_sharded(lambda_coefficient, rVec, mask)
+        _compute_weights_and_grads_from_distances(lambda_coefficient, n_tori_to_blend, rVec, mask)
 
     # Torus parameters, broadcast to (D, 1, 1, P, ...)
     # (D, 1, P, 3)
@@ -669,7 +787,7 @@ def torus_distance_gradient_masked_with_uncertainty(
     # (device, batch, max_points, 3)
     rVec = q - p_i
     _, _, weights, grad_weights, normalization, grad_normalization = \
-        _compute_weights_and_grads_from_distances_sharded(lambda_coefficient, rVec, mask)
+        _compute_weights_and_grads_from_distances(lambda_coefficient, rVec, mask)
 
     # Torus parameters, broadcast to (D, 1, 1, P, ...)
     # (D, 1, P, 3)

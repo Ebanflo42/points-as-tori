@@ -1,13 +1,13 @@
-experiment_name: "macaroni_net_wide1"
-seed: 1
-lambda_coefficient: 64
-uncertainty_coefficient: 0.3
+experiment_name: "macaroni_mini_model1_november25"
 
 model_config:
     n_layers: 8
     n_heads: 8
     mha_width: 128
     mlp_width: 512
+    neighborhood_size: 64
+    mask_center_normal: True
+    seed: 0
 
 run_pretraining: True
 
@@ -18,53 +18,83 @@ pretraining_config:
     print_every: 10
     save_and_validate_every: 20
     queries_per_neighborhood: 30
+    seed: 0
+    lambda_coefficient: 64
+    normals_coefficient: 1.0
+    eikonality_coefficient: 1.0
+    n_tori_to_blend: 64
 
 run_phase0: True
 
 phase0_config:
     learning_rate: 0.00001
     warmup_steps: 1000
-    num_epochs: 96
+    num_epochs: 48
     print_every: 250
     save_and_validate_every: 12
     queries_per_neighborhood: 30
+    seed: 0
+    lambda_coefficient: 64
+    normals_coefficient: 1.0
+    eikonality_coefficient: 1.0
+    n_tori_to_blend: 64
 
 run_phase1: True
 
 phase1_config:
     learning_rate: 0.000001
     warmup_steps: 1000
-    num_epochs: 32
+    num_epochs: 16
     print_every: 250
     save_and_validate_every: 4
     queries_per_neighborhood: 30
+    seed: 0
+    lambda_coefficient: 64
+    normals_coefficient: 1.0
+    eikonality_coefficient: 1.0
+    n_tori_to_blend: 64
 
 run_phase2: True
 
 phase2_config:
-    learning_rate: 0.0000003
+    learning_rate: 0.00000003
     warmup_steps: 1000
-    num_epochs: 32
+    num_epochs: 16
     print_every: 250
     save_and_validate_every: 4
     queries_per_neighborhood: 30
+    seed: 0
+    lambda_coefficient: 64
+    normals_coefficient: 1.0
+    eikonality_coefficient: 1.0
+    n_tori_to_blend: 64
 
 run_phase3: True
 
 phase3_config:
-    learning_rate: 0.0000001
+    learning_rate: 0.00000001
     warmup_steps: 1000
-    num_epochs: 20
+    num_epochs: 10
     print_every: 250
     save_and_validate_every: 4
     queries_per_neighborhood: 30
+    seed: 0
+    lambda_coefficient: 64
+    normals_coefficient: 1.0
+    eikonality_coefficient: 1.0
+    n_tori_to_blend: 64
 
 run_phase4: True
 
 phase4_config:
-    learning_rate: 0.00000003
+    learning_rate: 0.0000000003
     warmup_steps: 1000
-    num_epochs: 8
+    num_epochs: 4
     print_every: 250
     save_and_validate_every: 2
     queries_per_neighborhood: 30
+    seed: 0
+    lambda_coefficient: 64
+    normals_coefficient: 1.0
+    eikonality_coefficient: 1.0
+    n_tori_to_blend: 64

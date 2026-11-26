@@ -19,7 +19,9 @@ pretraining_config:
     queries_per_neighborhood: 30
     seed: 0
     lambda_coefficient: 64
-    normals_coefficient: 0.1
+    normals_coefficient: 1.0
+    eikonality_coefficient: 1.0
+    n_tori_to_blend: 64
 
 run_phase0: True
 
@@ -32,7 +34,9 @@ phase0_config:
     queries_per_neighborhood: 30
     seed: 0
     lambda_coefficient: 64
-    normals_coefficient: 0.1
+    normals_coefficient: 1.0
+    eikonality_coefficient: 1.0
+    n_tori_to_blend: 64
 
 run_phase1: True
 
@@ -45,7 +49,9 @@ phase1_config:
     queries_per_neighborhood: 30
     seed: 0
     lambda_coefficient: 64
-    normals_coefficient: 0.1
+    normals_coefficient: 1.0
+    eikonality_coefficient: 1.0
+    n_tori_to_blend: 64
 
 run_phase2: True
 
@@ -58,7 +64,9 @@ phase2_config:
     queries_per_neighborhood: 30
     seed: 0
     lambda_coefficient: 64
-    normals_coefficient: 0.1
+    normals_coefficient: 1.0
+    eikonality_coefficient: 1.0
+    n_tori_to_blend: 64
 
 run_phase3: True
 
@@ -71,7 +79,9 @@ phase3_config:
     queries_per_neighborhood: 30
     seed: 0
     lambda_coefficient: 64
-    normals_coefficient: 0.1
+    normals_coefficient: 1.0
+    eikonality_coefficient: 1.0
+    n_tori_to_blend: 64
 
 run_phase4: True
 
@@ -84,4 +94,6 @@ phase4_config:
     queries_per_neighborhood: 30
     seed: 0
     lambda_coefficient: 64
-    normals_coefficient: 0.1
+    normals_coefficient: 1.0
+    eikonality_coefficient: 1.0
+    n_tori_to_blend: 64

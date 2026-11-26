@@ -23,19 +23,6 @@ from train import load_mesh_training_data
 from typing import *
 
 
-@dataclass
-class TrainingConfig:
-    seed: int
-    lambda_coefficient: float
-    normals_coefficient: float
-    learning_rate: float
-    warmup_steps: int
-    num_epochs: int
-    queries_per_neighborhood: int
-    save_and_validate_every: int
-    print_every: int
-
-
 def build_device_mesh():
     num_devices = jax.local_device_count()
     assert num_devices >= 1
