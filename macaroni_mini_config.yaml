@@ -1,6 +1,7 @@
-experiment_name: "macaroni_mini_model1_november27"
+experiment_name: "macaroni_mini_model2_november27"
 
 model_config:
+    seed: 0
     n_layers: 8
     n_heads: 8
     mha_width: 64

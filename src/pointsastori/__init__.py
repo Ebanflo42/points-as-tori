@@ -14,6 +14,6 @@ Quickstart::
     gradients = sdf.gradient(queries)
 """
 
-from .network import FundamentalFormPredictor
+from .network import FundamentalFormPredictorWithNormals
 from .infer import PointsAsTori, read_point_cloud
 from .shape_3d import *

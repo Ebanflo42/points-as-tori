@@ -6,7 +6,7 @@ import numpy as np
 from typing import Optional, Tuple
 
 from .shape_3d import TorusDistanceField, PointCloud3D, fit_tori_from_forms
-from .network import FundamentalFormPredictor
+from .network import FundamentalFormPredictorWithNormals
 
 DEFAULT_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'FundamentalFormPredictor.pkl')
 K_NEIGHBORS_ACCELERATION = 32
