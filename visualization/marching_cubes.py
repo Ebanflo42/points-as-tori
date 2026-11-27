@@ -156,13 +156,24 @@ if __name__ == "__main__":
     parser.add_argument("--shape", type=str, default="bunny", help="Which shape to visualize")
     parser.add_argument("--n_vertex_chunks", type=int, default=1, help="How many chunks to evaluate vertex uncertainties in")
     parser.add_argument("--output_file", type=str, required=True, help="Name of the html file to render the visualization to")
+    parser.add_argument("--no_mask_center_normal", action="store_true")
+    parser.add_argument("--neighborhood_size", type=int, default=64)
+    parser.add_argument("--n_heads", type=int, default=8)
     args = parser.parse_args()
 
     assert args.shape in ["bunny", "block", "snail", "knot", "femur", "tooth"]
 
     print("Loading model . . .")
-    config = ModelConfig(args.n_layers, args.mha_width, args.mlp_width, 8)
-    model = FundamentalFormPredictorWithNormals(config, rngs=nnx.Rngs(0))
+    config = ModelConfig(
+        args.n_layers,
+        args.mha_width,
+        args.mlp_width,
+        args.n_heads,
+        args.neighborhood_size,
+        not args.no_mask_center_normal,
+        0
+    )
+    model = FundamentalFormPredictorWithNormals(config)
     model.restore_from_checkpoint(os.path.abspath(args.model_path))
     param_tree = nnx.state(model, nnx.Param)
     param_count = sum(p.size for p in jax.tree_util.tree_leaves(param_tree))

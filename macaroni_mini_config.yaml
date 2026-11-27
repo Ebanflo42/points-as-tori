@@ -1,10 +1,10 @@
-experiment_name: "macaroni_mini_model1_november25"
+experiment_name: "macaroni_mini_model1_november27"
 
 model_config:
     n_layers: 8
     n_heads: 8
     mha_width: 64
-    mlp_width: 128
+    mlp_width: 256
     neighborhood_size: 64
     mask_center_normal: True
 
@@ -18,8 +18,8 @@ pretraining_config:
     save_and_validate_every: 20
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 64
-    normals_coefficient: 1.0
+    lambda_coefficient: 64.0
+    normals_coefficient: 0.01
     eikonality_coefficient: 1.0
     n_tori_to_blend: 64
 
@@ -33,8 +33,8 @@ phase0_config:
     save_and_validate_every: 12
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 64
-    normals_coefficient: 1.0
+    lambda_coefficient: 64.0
+    normals_coefficient: 0.01
     eikonality_coefficient: 1.0
     n_tori_to_blend: 64
 
@@ -48,8 +48,8 @@ phase1_config:
     save_and_validate_every: 4
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 64
-    normals_coefficient: 1.0
+    lambda_coefficient: 64.0
+    normals_coefficient: 0.01
     eikonality_coefficient: 1.0
     n_tori_to_blend: 64
 
@@ -63,8 +63,8 @@ phase2_config:
     save_and_validate_every: 4
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 64
-    normals_coefficient: 1.0
+    lambda_coefficient: 64.0
+    normals_coefficient: 0.01
     eikonality_coefficient: 1.0
     n_tori_to_blend: 64
 
@@ -78,8 +78,8 @@ phase3_config:
     save_and_validate_every: 4
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 64
-    normals_coefficient: 1.0
+    lambda_coefficient: 64.0
+    normals_coefficient: 0.01
     eikonality_coefficient: 1.0
     n_tori_to_blend: 64
 
@@ -93,7 +93,7 @@ phase4_config:
     save_and_validate_every: 2
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 64
-    normals_coefficient: 1.0
+    lambda_coefficient: 64.0
+    normals_coefficient: 0.01
     eikonality_coefficient: 1.0
     n_tori_to_blend: 64

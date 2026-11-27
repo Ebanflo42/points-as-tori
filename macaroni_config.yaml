@@ -1,4 +1,4 @@
-experiment_name: "macaroni_model1_november26"
+experiment_name: "macaroni_model1_november27"
 
 model_config:
     seed: 0
@@ -19,8 +19,8 @@ pretraining_config:
     save_and_validate_every: 20
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 32.0
-    normals_coefficient: 1.0
+    lambda_coefficient: 64.0
+    normals_coefficient: 0.01
     eikonality_coefficient: 1.0
     n_tori_to_blend: 64
 
@@ -34,8 +34,8 @@ phase0_config:
     save_and_validate_every: 12
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 32.0
-    normals_coefficient: 1.0
+    lambda_coefficient: 64.0
+    normals_coefficient: 0.01
     eikonality_coefficient: 1.0
     n_tori_to_blend: 64
 
@@ -49,8 +49,8 @@ phase1_config:
     save_and_validate_every: 4
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 32.0
-    normals_coefficient: 1.0
+    lambda_coefficient: 64.0
+    normals_coefficient: 0.01
     eikonality_coefficient: 1.0
     n_tori_to_blend: 64
 
@@ -64,8 +64,8 @@ phase2_config:
     save_and_validate_every: 4
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 32.0
-    normals_coefficient: 1.0
+    lambda_coefficient: 64.0
+    normals_coefficient: 0.01
     eikonality_coefficient: 1.0
     n_tori_to_blend: 64
 
@@ -79,8 +79,8 @@ phase3_config:
     save_and_validate_every: 4
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 32.0
-    normals_coefficient: 1.0
+    lambda_coefficient: 64.0
+    normals_coefficient: 0.01
     eikonality_coefficient: 1.0
     n_tori_to_blend: 64
 
@@ -94,7 +94,7 @@ phase4_config:
     save_and_validate_every: 2
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 32.0
-    normals_coefficient: 1.0
+    lambda_coefficient: 64.0
+    normals_coefficient: 0.01
     eikonality_coefficient: 1.0
     n_tori_to_blend: 64
