@@ -99,8 +99,6 @@ class InputFeatures(nnx.Module):
             nnx.LayerNorm(output_dim, rngs=rngs),  # LayerNorm seems to really help here
         )
 
-        self.key = jax.random.PRNGKey(57)
-
     def __call__(
         self,
         positions: jax.Array,  # [batch, k, 3]
@@ -171,8 +169,6 @@ class InputFeaturesWithUncertainty(nnx.Module):
             nnx.Linear(mlp_dim, output_dim, rngs=rngs),
             nnx.LayerNorm(output_dim, rngs=rngs),  # LayerNorm seems to really help here
         )
-
-        self.key = jax.random.PRNGKey(57)
 
     def __call__(
         self,
