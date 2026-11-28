@@ -240,10 +240,9 @@ def torus_precompute(
     Convert points, normals, and coefficients to centers, axes, major radii, and minor radii.
 
     Args:
-        mask: (max_points,) - boolean mask indicating valid points
-        points: (max_points, 3) - may contain padding
-        normals: (max_points, 3) - may contain padding
-        coeffs: (max_points, 6) - may contain padding
+        points: (max_points, 3)
+        normals: (max_points, 3)
+        coeffs: (max_points, 6)
 
     Returns:
         centers: (max_points, 3)
@@ -450,6 +449,8 @@ def torus_distance_masked(
     proceed to use dense array operations on arrays of width only 64.
 
     Args:
+        lambda_coefficient: float - higher = more eikonal but less continuous blending
+        n_tori_to_blend: int - how many tori are blended to evaluate each point
         mask: (max_points,) - boolean mask indicating valid points
         queries: (batch_size, n_queries, 3) array of query points
         points: (max_points, 3) - may contain padding
@@ -529,6 +530,42 @@ def torus_distance_masked(
     dist = g / normalization_safe[..., 0]
 
     return dist
+
+
+def torus_distance_masked_chunked(
+    lambda_coefficient: float,
+    n_tori_to_blend: int,
+    mask: jnp.ndarray,
+    queries: np.ndarray,
+    points: jnp.ndarray,
+    centers: jnp.ndarray,
+    axes: jnp.ndarray,
+    major_radii: jnp.ndarray,
+    minor_radii: jnp.ndarray,
+    n_chunks: int = 2
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    assert queries.shape[0]%n_chunks == 0
+    chunk_size = queries.shape[0]//n_chunks
+    result = []
+
+    for i in range(n_chunks):
+        these_queries = jnp.asarray(queries[np.newaxis, chunk_size*i : chunk_size*(i + 1)])
+        dist = torus_distance_masked(
+            lambda_coefficient,
+            n_tori_to_blend,
+            mask,
+            these_queries,
+            points,
+            centers,
+            axes,
+            major_radii,
+            minor_radii
+        )
+        result.append(np.asarray(dist.block_until_ready())[0])
+
+    result = np.concatenate(result, axis=0)
+
+    return result
 
 
 @jit(static_argnums=(0, 1))
@@ -677,6 +714,45 @@ def torus_distance_gradient_masked(
     return dist, grad
 
 
+def torus_distance_gradient_masked_chunked(
+    lambda_coefficient: float,
+    n_tori_to_blend: int,
+    mask: jnp.ndarray,
+    queries: np.ndarray,
+    points: jnp.ndarray,
+    centers: jnp.ndarray,
+    axes: jnp.ndarray,
+    major_radii: jnp.ndarray,
+    minor_radii: jnp.ndarray,
+    n_chunks: int = 2
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    assert queries.shape[0]%n_chunks == 0
+    chunk_size = queries.shape[0]//n_chunks
+    result_dist = []
+    result_grads = []
+
+    for i in range(n_chunks):
+        these_queries = jnp.asarray(queries[np.newaxis, chunk_size*i : chunk_size*(i + 1)])
+        dist, grads = torus_distance_gradient_masked(
+            lambda_coefficient,
+            n_tori_to_blend,
+            mask,
+            these_queries,
+            points,
+            centers,
+            axes,
+            major_radii,
+            minor_radii
+        )
+        result_dist.append(np.asarray(dist.block_until_ready())[0])
+        result_grads.append(np.asarray(grads.block_until_ready())[0])
+
+    result_dist = np.concatenate(result_dist, axis=0)
+    result_grads = np.concatenate(result_grads, axis=0)
+
+    return result_dist, result_grads
+
+
 @jit
 def torus_distance_to_neighborhoods(
     queries: jnp.ndarray,
@@ -725,190 +801,6 @@ def torus_distance_to_neighborhoods(
 
     return g_z
 
-
-@jit
-def torus_distance_gradient_masked_with_uncertainty(
-    lambda_coefficient: float,
-    mask: jnp.ndarray,
-    queries: jnp.ndarray,
-    points: jnp.ndarray,
-    centers: jnp.ndarray,
-    axes: jnp.ndarray,
-    major_radii: jnp.ndarray,
-    minor_radii: jnp.ndarray,
-    uncertainties: jnp.ndarray,
-) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
-    """Interpolate all the nearest tori distances, gradients, and uncertainty.
-
-    NOTE: This implementation calculates all distances from a query to the pointcloud,
-    does a top_k (k=64), then masks all distances which are not in the top k. A more
-    optimal implementation will first compute the k neighbors using a BVH and then
-    proceed to use dense array operations on arrays of width only 64.
-
-    Args:
-        lambda_coefficient (float): Positive coefficient - lower = smoother but less eikonal blending
-        mask (jnp.ndarray): Which points are valid (n_devices, max_points)
-        queries (jnp.ndarray): Which points should evaluate the distance/gradient/uncertainty (n_devices, batch, 3)
-        points (jnp.ndarray): The pointcloud(s) (n_devices, max_points, 3)
-        centers (jnp.ndarray): The center of the torus assigned to the given point (n_devices, max_points, 3)
-        axes (jnp.ndarray): The 2D representation of the torus axis assigned to the given point (n_devices, max_points, 2)
-        major_radii (jnp.ndarray): Torus major radii (n_devices, max_points)
-        minor_radii (jnp.ndarray): Torus minor radii (n_devices, max_points)
-        uncertainties (jnp.ndarray): Uncertainty prediced at each given point (n_devices, max_points)
-
-    Returns:
-        Signed distance from each query point, gradient of the SDF, uncertainty of the SDF
-    """
-    n_devices, batch_size, _ = queries.shape
-
-    # --- Validity mask: keep the device axis ---
-    valid_torus_mask = (
-        mask
-        & jnp.isfinite(centers).all(axis=-1)
-        & jnp.isfinite(axes).all(axis=-1)
-        & jnp.isfinite(major_radii)
-        & jnp.isfinite(minor_radii)
-    )  # (n_devices, max_points)
-
-    axis3d = rotation_to_cartesian_jax(axes)  # (n_devices, max_points, 3)
-
-    # --- Broadcasting: q and p_i are 5D with device axis first ---
-    # (D, B, 1, 3)
-    q = queries[:, :, jnp.newaxis]
-    # (D, 1, P, 3)
-    p_i = points[:, jnp.newaxis]
-
-    # Compute query-to-point distances once and reuse for both shift and weight computation.
-    # This avoids materializing the (batch, n_queries, max_points) distance tensor twice.
-    # (device, batch, max_points, 3)
-    rVec = q - p_i
-    _, _, weights, grad_weights, normalization, grad_normalization = \
-        _compute_weights_and_grads_from_distances(lambda_coefficient, rVec, mask)
-
-    # Torus parameters, broadcast to (D, 1, 1, P, ...)
-    # (D, 1, P, 3)
-    c_i = centers[:, jnp.newaxis]
-    # (D, 1, P, 3)
-    axis_i = axis3d[:, jnp.newaxis]
-    # (D, 1, P)
-    R_i = major_radii[:, jnp.newaxis]
-    # (D, 1, P)
-    r_i = minor_radii[:, jnp.newaxis]
-    # (D, 1, P)
-    mask_i = valid_torus_mask[:, jnp.newaxis, :]
-
-    # (D, B, P, 3)
-    r_vec = q - c_i
-    # (D, B, P, 3)
-    cross_prod = jnp.cross(r_vec, axis_i)
-    # (D, B, P)
-    v = jnp.linalg.norm(cross_prod, axis=-1)
-
-    # (D, B, P)
-    d1 = v - R_i
-    # (D, B, P)
-    d2 = jnp.sum(r_vec * axis_i, axis=-1)
-    # (D, B, P)
-    d  = jnp.sqrt(d1**2 + d2**2)
-
-    # (D, 1, P)
-    s = jnp.sign(r_i)
-    # (D, B, P)
-    g_z = s * (d - jnp.abs(r_i))
-    # (D, B, P)
-    g_z = jnp.where(mask_i, g_z, 0.0)
-
-    # --- Torus gradient (same math, all arrays are 5D with device axis) ---
-    v_safe = jnp.maximum(v, NAN_EPSILON)
-
-    G_11 = (
-        axis_i[..., 0] * axis_i[..., 1] * (c_i[..., 1] - q[..., 1])
-        + axis_i[..., 0] * axis_i[..., 2] * (c_i[..., 2] - q[..., 2])
-        - (axis_i[..., 1]**2 + axis_i[..., 2]**2) * (c_i[..., 0] - q[..., 0])
-    ) / v_safe
-    G_12 = (
-        axis_i[..., 0] * axis_i[..., 1] * (c_i[..., 0] - q[..., 0])
-        + axis_i[..., 1] * axis_i[..., 2] * (c_i[..., 2] - q[..., 2])
-        - (axis_i[..., 0] ** 2 + axis_i[..., 2] ** 2) * (c_i[..., 1] - q[..., 1])
-    ) / v_safe
-    G_13 = (
-        axis_i[..., 0] * axis_i[..., 2] * (c_i[..., 0] - q[..., 0])
-        + axis_i[..., 1] * axis_i[..., 2] * (c_i[..., 1] - q[..., 1])
-        - (axis_i[..., 0] ** 2 + axis_i[..., 1] ** 2) * (c_i[..., 2] - q[..., 2])
-    ) / v_safe
-
-    G_21 = axis_i[..., 0]
-    G_22 = axis_i[..., 1]
-    G_23 = axis_i[..., 2]
-
-    d_safe = jnp.maximum(d, NAN_EPSILON)
-    w_x = d1 / d_safe
-    w_y = d2 / d_safe
-
-    grad_x = s * (w_x * G_11 + w_y * G_21)
-    grad_y = s * (w_x * G_12 + w_y * G_22)
-    grad_z = s * (w_x * G_13 + w_y * G_23)
-
-    grad_x = jnp.where(mask_i, grad_x, 0.0)
-    grad_y = jnp.where(mask_i, grad_y, 0.0)
-    grad_z = jnp.where(mask_i, grad_z, 0.0)
-    # (D, B, Q, P, 3)
-    grad_g = jnp.stack([grad_x, grad_y, grad_z], axis=-1)
-
-    g = jnp.sum(weights[..., 0] * g_z, axis=-1)  # (batch, n_queries)
-    normalization_safe = jnp.maximum(normalization, NAN_EPSILON)
-    dist = g / normalization_safe[..., 0]
-
-    normalized_term1 = jnp.sum(grad_weights*g_z[..., jnp.newaxis], axis=-2)/normalization_safe
-
-    normalized_term2 = jnp.sum(weights*grad_g, axis=-2)/normalization_safe
-
-    normalized_term3 = -dist[..., jnp.newaxis]*grad_normalization/normalization_safe
-
-    grad = normalized_term1 + normalized_term2 + normalized_term3
-
-    weighted_uncertainty = jnp.sum(
-        weights[..., 0] * uncertainties[:, jnp.newaxis], axis=-1
-    )  # (D, B)
-    normalized_uncertainty = weighted_uncertainty/normalization_safe[..., 0]
-
-    return dist, grad, normalized_uncertainty
-
-
-def torus_distance_gradient_masked_with_uncertainty_chunked(
-    lambda_coefficient: float,
-    mask: jnp.ndarray,                    # (n_devices, max_points)
-    queries: np.ndarray,                  # (n_devices, batch, n_queries, 3)
-    points: jnp.ndarray,                  # (n_devices, max_points, 3)
-    centers: jnp.ndarray,                 # (n_devices, max_points, 3)
-    axes: jnp.ndarray,                    # (n_devices, max_points, 2)
-    major_radii: jnp.ndarray,             # (n_devices, max_points)
-    minor_radii: jnp.ndarray,             # (n_devices, max_points)
-    uncertainties: jnp.ndarray,           # (n_devices, max_points)
-    n_chunks: int = 800
-):
-    assert queries.shape[1]%n_chunks == 0
-    result_dist, result_grad, result_uncertainty, = ([], [], [])
-    chunk_size = queries.shape[1]//n_chunks
-
-    for i in range(0, queries.shape[1], chunk_size):
-        these_queries = jnp.asarray(queries[:, i : i + chunk_size])
-        dist, grad, normed_uncertainty = torus_distance_gradient_masked_with_uncertainty(
-            lambda_coefficient,
-            mask,
-            these_queries,
-            points,
-            centers,
-            axes,
-            major_radii,
-            minor_radii,
-            uncertainties
-        )
-        result_dist.append(np.asarray(dist))
-        result_grad.append(np.asarray(grad))
-        result_uncertainty.append(np.asarray(normed_uncertainty))
-
-    return np.concatenate(result_dist, axis=1), np.concatenate(result_grad, axis=1), np.concatenate(result_uncertainty, axis=1)
 
 # ========================================================================
 # EXPORT FOR VISUALIZATION
@@ -993,7 +885,6 @@ def generate_torus_mesh(center: np.ndarray, axis: np.ndarray, major_radius: floa
     faces = np.array(faces, dtype=np.int32)
 
     return vertices, faces
-
 
 
 def generate_torus_trimesh(

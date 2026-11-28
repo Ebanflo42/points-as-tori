@@ -11,7 +11,8 @@ import jax
 import jax.numpy as jnp
 from flax import nnx
 
-from pointsastori.torus_utils import torus_precompute, torus_distance_gradient_masked_with_uncertainty_chunked, torus_distance_to_neighborhoods
+from pointsastori.torus_utils import torus_precompute_sharded, \
+    torus_distance_gradient_masked_chunked, torus_distance_to_neighborhoods
 from pointsastori.mesh_sampling_jax import signed_distance_to_mesh
 from pointsastori.network import FundamentalFormPredictorWithNormals, ModelConfig
 from vis_utils import *
@@ -22,7 +23,7 @@ from typing import *
 
 def torus_marching_cubes(
     lambda_coefficient: float,
-    n_chunks: int,
+    n_tori_to_blend: int,
     points: jnp.ndarray,
     centers: jnp.ndarray,
     axes: jnp.ndarray,
@@ -36,10 +37,11 @@ def torus_marching_cubes(
         np.linspace(-1, 1, num=64),
         np.linspace(-1, 1, num=64),
         np.linspace(-1, 1, num=64),
-    ), axis=-1).reshape((1, -1, 3)).astype(np.float32)
+    ), axis=-1).reshape((-1, 3)).astype(np.float32)
 
-    d, grads, _ = torus_distance_gradient_masked_with_uncertainty_chunked(
+    dist, grads = torus_distance_gradient_masked_chunked(
         lambda_coefficient,
+        n_tori_to_blend,
         jnp.ones(points.shape[:2], dtype=jnp.bool),
         grid,
         points,
@@ -47,7 +49,6 @@ def torus_marching_cubes(
         axes,
         major_radii,
         minor_radii,
-        uncertainties,
         n_chunks=16
     )
 
@@ -55,7 +56,7 @@ def torus_marching_cubes(
     eikonality_error = jnp.mean(jnp.abs(1 - norm_grads))
     print(f"Eikonality error: {eikonality_error}")
 
-    d = d.reshape((64, 64, 64))
+    d = dist.reshape((64, 64, 64))
 
     if faces is not None:
         true_ds = []
@@ -154,11 +155,11 @@ if __name__ == "__main__":
     parser.add_argument("--mlp_width", type=int, default=256, help="Expected width of MLP layers in the checkpoint")
     parser.add_argument("--mha_width", type=int, default=128, help="Expected width of MHA layers in the checkpoint")
     parser.add_argument("--shape", type=str, default="bunny", help="Which shape to visualize")
-    parser.add_argument("--n_vertex_chunks", type=int, default=1, help="How many chunks to evaluate vertex uncertainties in")
     parser.add_argument("--output_file", type=str, required=True, help="Name of the html file to render the visualization to")
     parser.add_argument("--no_mask_center_normal", action="store_true")
     parser.add_argument("--neighborhood_size", type=int, default=64)
     parser.add_argument("--n_heads", type=int, default=8)
+    parser.add_argument("--n_tori_to_blend", type=int, default=64)
     args = parser.parse_args()
 
     assert args.shape in ["bunny", "block", "snail", "knot", "femur", "tooth"]
@@ -205,12 +206,11 @@ if __name__ == "__main__":
     print("Evaluating tori . . .")
     model_out = model(jax_points[jnp.newaxis], jax_normals[jnp.newaxis])
     t0 = time()
-    model_out, _ = model(jax_points[jnp.newaxis], jax_normals[jnp.newaxis])
+    coefficients, _ = model(jax_points[jnp.newaxis], jax_normals[jnp.newaxis])
     t1 = time()
     print(f"Time for pre-computing {n_points} neighborhoods: {t1 - t0}")
-    coefficients = model_out[..., :-1]
-    uncertainties = model_out[..., -1]
-    centers, axes, major_radii, minor_radii = torus_precompute(
+    print(f"POINTS NORMALS COEFFS {points.shape} {normals.shape} {coefficients.shape}")
+    centers, axes, major_radii, minor_radii = torus_precompute_sharded(
         points[np.newaxis], normals[np.newaxis], coefficients
     )
 
@@ -222,7 +222,7 @@ if __name__ == "__main__":
 
     block_verts, block_faces, block_colors = torus_marching_cubes(
         args.lambda_coefficient,
-        args.n_vertex_chunks,
+        args.n_tori_to_blend,
         points[np.newaxis],
         centers,
         axes,
