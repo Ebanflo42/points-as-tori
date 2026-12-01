@@ -61,7 +61,7 @@ def torus_marching_cubes(
     if faces is not None:
         true_ds = []
         for i in range(64):
-            subgrid = grid[0, 64*64*i : 64*64*(i + 1)]
+            subgrid = grid[64*64*i : 64*64*(i + 1)]
             arr = signed_distance_to_mesh(
                 subgrid,
                 points[0],

@@ -211,7 +211,6 @@ def _compute_weights_and_grads_from_distances(
     lambdas = lambda_coefficient/jnp.maximum(NAN_EPSILON, max_distances)
 
     # compute the gradient of lambdas
-    second_dist_rhat = jnp.take_along_axis(rHat, indices[..., 1, jnp.newaxis], axis=-2)[..., 0, :]
     min_dist_rhat = jnp.take_along_axis(rHat, indices[..., 0, jnp.newaxis], axis=-2)[..., 0, :]
     max_dist_rhat = jnp.take_along_axis(rHat, indices[..., -1, jnp.newaxis], axis=-2)[..., 0, :]
     grad_lambdas = -lambda_coefficient*max_dist_rhat/jnp.maximum(NAN_EPSILON, max_distances**2)

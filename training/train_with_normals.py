@@ -28,6 +28,8 @@ from typing import *
 class TrainingConfig:
     seed: int
 
+    train_with_normals: bool
+
     lambda_coefficient: float
     queries_per_neighborhood: int
     n_tori_to_blend: int
@@ -53,6 +55,67 @@ def build_device_mesh():
     model_sharding = NamedSharding(mesh, PartitionSpec())       # replicated
     data_sharding  = NamedSharding(mesh, PartitionSpec('data')) # sharded on axis 0
     return mesh, model_sharding, data_sharding
+
+
+def SDF_loss(
+    lambda_coefficient,
+    n_tori_to_blend,
+    eikonality_coefficient,
+    mask,
+    positions,
+    normals,
+    coefficients,
+    queries,
+    true_distances
+):
+    centers, axes, major_radii, minor_radii = torus_precompute_sharded(
+        positions, normals, coefficients
+    )
+    predicted_distances, predicted_gradients = torus_distance_gradient_masked(
+        lambda_coefficient,
+        n_tori_to_blend,
+        mask,
+        queries,
+        positions,
+        centers,
+        axes,
+        major_radii,
+        minor_radii
+    )
+
+    distance_error = jnp.abs((predicted_distances - true_distances))
+    distance_valid_mask = ~jnp.isnan(distance_error)
+    distance_error_masked = jnp.sum(distance_error * distance_valid_mask, axis=-1)
+    num_valid_distance_queries = jnp.sum(distance_valid_mask)
+
+    eikonality_error = jnp.abs(
+        1.0 - jnp.sqrt(jnp.sum(predicted_gradients * predicted_gradients, axis=-1))
+    )
+    eikonality_valid_mask = ~jnp.isnan(eikonality_error)
+    eikonality_error_masked = jnp.sum(
+        jnp.where(eikonality_valid_mask, eikonality_error, 0.0), axis=-1
+    )
+    num_valid_eikonality_queries = jnp.sum(eikonality_valid_mask)
+
+    distance_loss = jax.lax.cond(
+        num_valid_distance_queries > 0,
+        lambda: jnp.sum(distance_error_masked) / num_valid_distance_queries,
+        lambda: 0.0,
+    )
+    eikonality_loss = jax.lax.cond(
+        num_valid_eikonality_queries > 0,
+        lambda: jnp.sum(eikonality_error_masked) / num_valid_eikonality_queries,
+        lambda: 0.0,
+    )
+
+    loss = distance_loss + \
+        eikonality_coefficient*eikonality_loss
+
+    loss_dict = {
+        'distance_loss': distance_loss,
+        'eikonality_loss': eikonality_loss
+    }
+    return loss, loss_dict
 
 
 def SDF_loss_with_normals(
@@ -158,69 +221,119 @@ def FundamentalFormPredictorTrainer(
         wrt=nnx.Param,
     )
 
-    @nnx.jit
-    def train_step(
-        model: FundamentalFormPredictorWithNormals,
-        optimizer: nnx.Optimizer,
-        mask,
-        positions,
-        normals,
-        neighbors,
-        queries,
-        true_distances
-    ):
-        """
-        Single training step on a single batch (neighborhood) of one shape.
+    if training_config.train_with_normals:
+        @nnx.jit
+        def train_step(
+            model: FundamentalFormPredictorWithNormals,
+            optimizer: nnx.Optimizer,
+            mask,
+            positions,
+            normals,
+            neighbors,
+            queries,
+            true_distances
+        ):
+            """
+            Single training step on a single batch (neighborhood) of one shape.
 
-        Args:
-            mask: (n_devices, n_points)
-            positions, normals: (n_devices, n_points, 3)
-            neighbors: (n_devices, n_points, k)
-            queries: (n_devices, pointcloud_size, batch_size, 3)
-            true_distances: (n_devices, batch_size)
+            Args:
+                mask: (n_devices, n_points)
+                positions, normals: (n_devices, n_points, 3)
+                neighbors: (n_devices, n_points, k)
+                queries: (n_devices, pointcloud_size, batch_size, 3)
+                true_distances: (n_devices, batch_size)
 
-        Returns:
-            Loss averaged over batch.
-        """
+            Returns:
+                Loss averaged over batch.
+            """
 
-        queries = queries.reshape((queries.shape[0], -1, 3))
-        true_distances = true_distances.reshape((true_distances.shape[0], -1))
+            queries = queries.reshape((queries.shape[0], -1, 3))
+            true_distances = true_distances.reshape((true_distances.shape[0], -1))
 
-        def loss_fn(model):
-            positions_for_model = jax.vmap(lambda x, i: x[i])(positions, neighbors)
-            normals_for_model = jax.vmap(lambda x, i: x[i])(normals, neighbors)
-            coeffs, pred_normals = model(positions_for_model, normals_for_model)
+            def loss_fn(model):
+                positions_for_model = jax.vmap(lambda x, i: x[i])(positions, neighbors)
+                normals_for_model = jax.vmap(lambda x, i: x[i])(normals, neighbors)
+                coeffs, pred_normals = model(positions_for_model, normals_for_model)
 
-            loss, loss_dict = SDF_loss_with_normals(
-                training_config.lambda_coefficient,
-                training_config.n_tori_to_blend,
-                training_config.normals_coefficient,
-                training_config.eikonality_coefficient,
-                mask,
-                positions,
-                normals,
-                coeffs,
-                pred_normals,
-                queries,
-                true_distances
-            )
+                loss, loss_dict = SDF_loss_with_normals(
+                    training_config.lambda_coefficient,
+                    training_config.n_tori_to_blend,
+                    training_config.normals_coefficient,
+                    training_config.eikonality_coefficient,
+                    mask,
+                    positions,
+                    normals,
+                    coeffs,
+                    pred_normals,
+                    queries,
+                    true_distances
+                )
 
-            return loss, loss_dict
+                return loss, loss_dict
 
-        (batch_loss, loss_dict), grads = nnx.value_and_grad(loss_fn, has_aux=True)(model)
+            (batch_loss, loss_dict), grads = nnx.value_and_grad(loss_fn, has_aux=True)(model)
 
-        def zero_out_nans(x):
-            if x is None:
-                return x
-            return jnp.where(jnp.isnan(x), 0.0, x)
+            def zero_out_nans(x):
+                if x is None:
+                    return x
+                return jnp.where(jnp.isnan(x), 0.0, x)
 
-        # Apply to all gradients in the tree
-        grads = jax.tree_util.tree_map(zero_out_nans, grads)
+            # Apply to all gradients in the tree
+            grads = jax.tree_util.tree_map(zero_out_nans, grads)
 
-        # Update with this batch's gradients
-        optimizer.update(model, grads)
+            # Update with this batch's gradients
+            optimizer.update(model, grads)
 
-        return batch_loss, loss_dict
+            return batch_loss, loss_dict
+    else:
+        @nnx.jit
+        def train_step(
+            model: FundamentalFormPredictorWithNormals,
+            optimizer: nnx.Optimizer,
+            mask,
+            positions,
+            normals,
+            neighbors,
+            queries,
+            true_distances
+        ):
+
+            queries = queries.reshape((queries.shape[0], -1, 3))
+            true_distances = true_distances.reshape((true_distances.shape[0], -1))
+
+            def loss_fn(model):
+                positions_for_model = jax.vmap(lambda x, i: x[i])(positions, neighbors)
+                normals_for_model = jax.vmap(lambda x, i: x[i])(normals, neighbors)
+                coeffs, _ = model(positions_for_model, normals_for_model)
+
+                loss, loss_dict = SDF_loss(
+                    training_config.lambda_coefficient,
+                    training_config.n_tori_to_blend,
+                    training_config.eikonality_coefficient,
+                    mask,
+                    positions,
+                    normals,
+                    coeffs,
+                    queries,
+                    true_distances
+                )
+
+                return loss, loss_dict
+
+            (batch_loss, loss_dict), grads = nnx.value_and_grad(loss_fn, has_aux=True)(model)
+
+            def zero_out_nans(x):
+                if x is None:
+                    return x
+                return jnp.where(jnp.isnan(x), 0.0, x)
+
+            # Apply to all gradients in the tree
+            grads = jax.tree_util.tree_map(zero_out_nans, grads)
+
+            # Update with this batch's gradients
+            optimizer.update(model, grads)
+
+            return batch_loss, loss_dict
 
     return model, optimizer, train_step
 
@@ -332,7 +445,8 @@ def train_fundamental_form_predictor(
         epoch_losses = []
         epoch_distance_losses = []
         epoch_eikonality_losses = []
-        epoch_normal_losses = []
+        if training_config.train_with_normals:
+            epoch_normal_losses = []
 
         shuffled_indices = np.random.permutation(total_shapes)
 
@@ -442,26 +556,33 @@ def train_fundamental_form_predictor(
             epoch_eikonality_losses.append(
                 float(jax.device_get(loss_dict['eikonality_loss']))
             )
-            epoch_normal_losses.append(
-                float(jax.device_get(loss_dict['normal_loss']))
-            )
+            if training_config.train_with_normals:
+                epoch_normal_losses.append(
+                    float(jax.device_get(loss_dict['normal_loss']))
+                )
 
             if group_i % training_config.print_every == 0 and group_i > 0:
                 epoch_train_loss = np.mean(epoch_losses)
                 epoch_distance_loss = np.mean(epoch_distance_losses)
                 epoch_eikonality_loss = np.mean(epoch_eikonality_losses)
-                epoch_normal_loss = np.mean(epoch_normal_losses)
+                normal_str = ''
+                if training_config.train_with_normals:
+                    epoch_normal_loss = np.mean(epoch_normal_losses)
+                    normal_str = f'normal = {epoch_normal_loss:.6f}'
                 print(
                     f'  Epoch {epoch}, group {group_i}/{n_groups}: '
                     f'loss = {epoch_train_loss:.6f}  '
                     f'distance = {epoch_distance_loss:.6f}  '
-                    f'eikonality = {epoch_eikonality_loss:.6f}  '
-                    f'normal = {epoch_normal_loss:.6f}'
+                    f'eikonality = {epoch_eikonality_loss:.6f}  ' + \
+                    normal_str
                 )
         epoch_train_loss = np.mean(epoch_losses)
         epoch_distance_loss = np.mean(epoch_distance_losses)
         epoch_eikonality_loss = np.mean(epoch_eikonality_losses)
-        epoch_normal_loss = np.mean(epoch_normal_losses)
+        normal_str = ''
+        if training_config.train_with_normals:
+            epoch_normal_loss = np.mean(epoch_normal_losses)
+            normal_str = f'normal = {epoch_normal_loss:.6f}'
 
         all_train_losses.append(epoch_train_loss)
         all_distance_losses.append(epoch_distance_loss)
@@ -472,8 +593,8 @@ def train_fundamental_form_predictor(
                 f'  Epoch {epoch}: '
                 f'loss = {epoch_train_loss:.6f}  '
                 f'distance = {epoch_distance_loss:.6f}  '
-                f'eikonality = {epoch_eikonality_loss:.6f}  '
-                f'normal = {epoch_normal_loss:.6f}'
+                f'eikonality = {epoch_eikonality_loss:.6f}  ' + \
+                normal_str
             )
             model.save_to_checkpoint(os.path.abspath(f'{model_dir}_{epoch}'))
 
@@ -484,7 +605,8 @@ def train_fundamental_form_predictor(
                 val_shape_losses = []
                 val_shape_dist_losses = []
                 val_shape_eikonality_losses = []
-                val_shape_normal_losses = []
+                if training_config.train_with_normals:
+                    val_shape_normal_losses = []
 
                 for val_shape_idx in range(n_val_shapes):
                     val_key = jax.random.fold_in(epoch_key, 10000 + val_shape_idx)
@@ -531,7 +653,8 @@ def train_fundamental_form_predictor(
                         batch_val_losses.append(float(vl))
                         batch_val_dist_losses.append(float(val_loss_dict['distance_loss']))
                         batch_val_eikonality_losses.append(float(val_loss_dict['eikonality_loss']))
-                        batch_val_normal_losses.append(float(val_loss_dict['normal_loss']))
+                        if training_config.train_with_normals:
+                            batch_val_normal_losses.append(float(val_loss_dict['normal_loss']))
 
                     if len(batch_val_losses) > 0:
                         val_shape_losses.append(np.mean(batch_val_losses))
@@ -541,14 +664,18 @@ def train_fundamental_form_predictor(
                         val_shape_eikonality_losses.append(
                             np.mean(batch_val_eikonality_losses)
                         )
-                        val_shape_normal_losses.append(
-                            np.mean(batch_val_normal_losses)
-                        )
+                        if training_config.train_with_normals:
+                            val_shape_normal_losses.append(
+                                np.mean(batch_val_normal_losses)
+                            )
 
                 val_loss = np.mean(val_shape_losses)
                 val_dist = np.mean(val_shape_dist_losses)
                 val_eik  = np.mean(val_shape_eikonality_losses)
-                val_norm = np.mean(val_shape_normal_losses)
+                normal_str = '\n'
+                if training_config.train_with_normals:
+                    val_norm = np.mean(val_shape_normal_losses)
+                    normal_str = f'normal = {val_norm:.6f}\n'
 
                 validation_losses.append(val_loss)
                 validation_epochs.append(epoch)
@@ -556,8 +683,8 @@ def train_fundamental_form_predictor(
                     f'\n  Validation: '
                     f'loss = {val_loss:.6f}  '
                     f'distance = {val_dist:.6f}  '
-                    f'eikonality = {val_eik:.6f}  '
-                    f'normal = {val_norm:.6f}\n'
+                    f'eikonality = {val_eik:.6f}  ' + \
+                    normal_str
                 )
                 model.train()
 
