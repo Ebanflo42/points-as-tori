@@ -330,6 +330,7 @@ class FundamentalFormPredictorWithNormals(nnx.Module):
         """
         graphdef, abstract_state = nnx.split(self)
         state_restored = ocp.load(path, abstract_state)
+        state_restored["normals_mask"] = self.normals_mask
         return nnx.merge(graphdef, state_restored)
 
     def save_to_checkpoint(self, path: str):

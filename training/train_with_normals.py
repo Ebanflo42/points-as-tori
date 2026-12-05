@@ -18,7 +18,7 @@ from jax.experimental import mesh_utils
 
 from pointsastori.mesh_sampling_jax import generate_shape_features
 from pointsastori.network import FundamentalFormPredictorWithNormals, ModelConfig
-from pointsastori.torus_utils import torus_precompute_sharded, torus_distance_gradient_masked
+from pointsastori.torus_utils import torus_precompute_sharded, torus_distance_gradient_masked_training
 from train import load_mesh_training_data
 
 from typing import *
@@ -59,7 +59,6 @@ def build_device_mesh():
 
 def SDF_loss(
     lambda_coefficient,
-    n_tori_to_blend,
     eikonality_coefficient,
     mask,
     positions,
@@ -71,9 +70,8 @@ def SDF_loss(
     centers, axes, major_radii, minor_radii = torus_precompute_sharded(
         positions, normals, coefficients
     )
-    predicted_distances, predicted_gradients = torus_distance_gradient_masked(
+    predicted_distances, predicted_gradients = torus_distance_gradient_masked_training(
         lambda_coefficient,
-        n_tori_to_blend,
         mask,
         queries,
         positions,
@@ -120,7 +118,6 @@ def SDF_loss(
 
 def SDF_loss_with_normals(
     lambda_coefficient,
-    n_tori_to_blend,
     normals_coefficient,
     eikonality_coefficient,
     mask,
@@ -137,9 +134,8 @@ def SDF_loss_with_normals(
     centers, axes, major_radii, minor_radii = torus_precompute_sharded(
         positions, normals, coefficients
     )
-    predicted_distances, predicted_gradients = torus_distance_gradient_masked(
+    predicted_distances, predicted_gradients = torus_distance_gradient_masked_training(
         lambda_coefficient,
-        n_tori_to_blend,
         mask,
         queries,
         positions,
@@ -257,7 +253,6 @@ def FundamentalFormPredictorTrainer(
 
                 loss, loss_dict = SDF_loss_with_normals(
                     training_config.lambda_coefficient,
-                    training_config.n_tori_to_blend,
                     training_config.normals_coefficient,
                     training_config.eikonality_coefficient,
                     mask,
@@ -386,6 +381,7 @@ def train_fundamental_form_predictor(
     LABEL_WIDTH = 18
     VALUE_WIDTH = 12
 
+    assert model_config.neighborhood_size <= 64
     assert training_config.queries_per_neighborhood % 3 == 0
 
     key = jax.random.PRNGKey(training_config.seed)
@@ -470,7 +466,7 @@ def train_fundamental_form_predictor(
                 shape_key = jax.random.fold_in(epoch_key, int(global_idx))
                 positions_np = all_positions[shape_idx]
                 normals_np = all_normals[shape_idx]
-                neighbors_np = all_neighbors[shape_idx]
+                neighbors_np = all_neighbors[shape_idx, :, :model_config.neighborhood_size]
                 mask_np = all_masks[shape_idx]
                 mesh_vertices_np = all_mesh_vertices[shape_idx]
                 mesh_faces_np = all_mesh_faces[shape_idx]
@@ -612,7 +608,7 @@ def train_fundamental_form_predictor(
                     val_key = jax.random.fold_in(epoch_key, 10000 + val_shape_idx)
                     val_pos = val_positions[val_shape_idx]
                     val_norm = val_normals[val_shape_idx]
-                    val_neigh = val_neighbors[val_shape_idx]
+                    val_neigh = val_neighbors[val_shape_idx, :, :model_config.neighborhood_size]
                     val_mask = val_masks[val_shape_idx]
                     val_verts = val_mesh_vertices[val_shape_idx]
                     val_faces = val_mesh_faces[val_shape_idx]
@@ -639,7 +635,6 @@ def train_fundamental_form_predictor(
                     if jnp.sum(val_mask) > 0:
                         vl, val_loss_dict = SDF_loss_with_normals(
                             training_config.lambda_coefficient,
-                            training_config.n_tori_to_blend,
                             training_config.normals_coefficient,
                             training_config.eikonality_coefficient,
                             val_mask[jnp.newaxis],
@@ -720,6 +715,11 @@ if __name__ == '__main__':
     with open(os.path.join(experiment_dir, 'model_config.yaml'), 'w') as f:
         yaml.dump(config_dict['model_config'], f)
 
+    if "restore_from" in config_dict.keys():
+        initial_restore_path = config_dict["restore_from"]
+    else:
+        initial_restore_path = None
+
     t0 = time.time()
 
     # Pretraining: Fit 10 tori
@@ -739,6 +739,7 @@ if __name__ == '__main__':
             pretraining_data_filenames,
             model_config,
             pretraining_config,
+            load_model_path=initial_restore_path
         )
 
     # Phase 0: Nicely sampled blobs
