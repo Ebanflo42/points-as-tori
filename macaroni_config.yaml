@@ -9,7 +9,7 @@ model_config:
     neighborhood_size: 64
     mask_center_normal: True
 
-run_pretraining: True
+run_pretraining: False
 
 pretraining_config:
     learning_rate: 0.0001
@@ -25,7 +25,7 @@ pretraining_config:
     n_tori_to_blend: 2048
     train_with_normals: True
 
-run_phase0: True
+run_phase0: False
 
 phase0_config:
     learning_rate: 0.00001
@@ -41,7 +41,7 @@ phase0_config:
     n_tori_to_blend: 2048
     train_with_normals: True
 
-run_phase1: True
+run_phase1: False
 
 phase1_config:
     learning_rate: 0.000001
@@ -57,7 +57,7 @@ phase1_config:
     n_tori_to_blend: 2048
     train_with_normals: True
 
-run_phase2: True
+run_phase2: False
 
 phase2_config:
     learning_rate: 0.000001
@@ -73,7 +73,7 @@ phase2_config:
     n_tori_to_blend: 2048
     train_with_normals: True
 
-run_phase3: True
+run_phase3: False
 
 phase3_config:
     learning_rate: 0.000001
@@ -100,7 +100,7 @@ phase4_config:
     save_and_validate_every: 2
     queries_per_neighborhood: 30
     seed: 0
-    lambda_coefficient: 256.0
+    lambda_coefficient: 64.0
     normals_coefficient: 0.0
     eikonality_coefficient: 1.0
     n_tori_to_blend: 2048

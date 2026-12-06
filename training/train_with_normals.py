@@ -303,7 +303,6 @@ def FundamentalFormPredictorTrainer(
 
                 loss, loss_dict = SDF_loss(
                     training_config.lambda_coefficient,
-                    training_config.n_tori_to_blend,
                     training_config.eikonality_coefficient,
                     mask,
                     positions,

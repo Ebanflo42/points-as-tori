@@ -159,7 +159,7 @@ if __name__ == "__main__":
     parser.add_argument("--no_mask_center_normal", action="store_true")
     parser.add_argument("--neighborhood_size", type=int, default=64)
     parser.add_argument("--n_heads", type=int, default=8)
-    parser.add_argument("--n_tori_to_blend", type=int, default=64)
+    parser.add_argument("--n_tori_to_blend", type=int, default=32)
     args = parser.parse_args()
 
     assert args.shape in ["bunny", "block", "snail", "knot", "femur", "tooth"]
