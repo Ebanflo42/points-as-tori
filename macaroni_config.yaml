@@ -53,7 +53,7 @@ phase1_config:
     seed: 0
     lambda_coefficient: 256.0
     normals_coefficient: 0.01
-    eikonality_coefficient: 0.01
+    eikonality_coefficient: 1.0
     n_tori_to_blend: 2048
     train_with_normals: True
 
@@ -69,7 +69,7 @@ phase2_config:
     seed: 0
     lambda_coefficient: 256.0
     normals_coefficient: 0.01
-    eikonality_coefficient: 0.01
+    eikonality_coefficient: 1.0
     n_tori_to_blend: 2048
     train_with_normals: True
 

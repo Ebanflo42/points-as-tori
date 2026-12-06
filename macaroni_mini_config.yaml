@@ -1,4 +1,4 @@
-experiment_name: "macaroni_mini_model1_december5"
+experiment_name: "macaroni_mini_model2_december5"
 restore_from: "/home/kadile/Projects/points-as-tori/models/macaroni_mini_model1_december2/macaroni_mini_model1_december2_phase4"
 
 model_config:
@@ -13,14 +13,14 @@ model_config:
 run_pretraining: True
 
 pretraining_config:
-    learning_rate: 0.0001
+    learning_rate: 0.00005
     warmup_steps: 10
     num_epochs: 100
     print_every: 10
     save_and_validate_every: 20
     queries_per_neighborhood: 60
     seed: 0
-    lambda_coefficient: 128.0
+    lambda_coefficient: 64.0
     normals_coefficient: 1.0
     eikonality_coefficient: 1.0
     n_tori_to_blend: 2048
@@ -29,14 +29,14 @@ pretraining_config:
 run_phase0: True
 
 phase0_config:
-    learning_rate: 0.00001
+    learning_rate: 0.000005
     warmup_steps: 1000
     num_epochs: 24
     print_every: 250
     save_and_validate_every: 12
     queries_per_neighborhood: 60
     seed: 0
-    lambda_coefficient: 128.0
+    lambda_coefficient: 64.0
     normals_coefficient: 0.1
     eikonality_coefficient: 1.0
     n_tori_to_blend: 2048
@@ -45,46 +45,46 @@ phase0_config:
 run_phase1: True
 
 phase1_config:
-    learning_rate: 0.000001
+    learning_rate: 0.0000005
     warmup_steps: 1000
     num_epochs: 8
     print_every: 250
     save_and_validate_every: 4
     queries_per_neighborhood: 60
     seed: 0
-    lambda_coefficient: 128.0
+    lambda_coefficient: 64.0
     normals_coefficient: 0.01
-    eikonality_coefficient: 0.01
+    eikonality_coefficient: 1.0
     n_tori_to_blend: 2048
     train_with_normals: True
 
 run_phase2: True
 
 phase2_config:
-    learning_rate: 0.000001
+    learning_rate: 0.0000005
     warmup_steps: 1000
     num_epochs: 8
     print_every: 250
     save_and_validate_every: 4
     queries_per_neighborhood: 60
     seed: 0
-    lambda_coefficient: 128.0
+    lambda_coefficient: 64.0
     normals_coefficient: 0.01
-    eikonality_coefficient: 0.01
+    eikonality_coefficient: 1.0
     n_tori_to_blend: 2048
     train_with_normals: True
 
 run_phase3: True
 
 phase3_config:
-    learning_rate: 0.000001
+    learning_rate: 0.0000005
     warmup_steps: 1000
     num_epochs: 5
     print_every: 250
     save_and_validate_every: 4
     queries_per_neighborhood: 60
     seed: 0
-    lambda_coefficient: 128.0
+    lambda_coefficient: 64.0
     normals_coefficient: 0.001
     eikonality_coefficient: 1.0
     n_tori_to_blend: 2048
@@ -94,14 +94,14 @@ run_phase4: True
 
 phase4_config:
     train_with_normals: False
-    learning_rate: 0.0000002
+    learning_rate: 0.0000001
     warmup_steps: 1000
     num_epochs: 2
     print_every: 250
     save_and_validate_every: 2
     queries_per_neighborhood: 60
     seed: 0
-    lambda_coefficient: 128.0
+    lambda_coefficient: 64.0
     normals_coefficient: 0.0
     eikonality_coefficient: 1.0
     n_tori_to_blend: 2048
